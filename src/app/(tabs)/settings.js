@@ -10,7 +10,7 @@ import { confirm } from '../../tira/confirm';
 import { cancelAllReminders } from '../../tira/device';
 import { useTira } from '../../tira/TiraProvider';
 import { colors, fonts, radius, shadow, space, type } from '../../tira/theme';
-import { speak } from '../../tira/voice';
+import { ensureVoicePermission, openAppSettings, speak, voiceDiagnostics } from '../../tira/voice';
 
 const USER_ID = 'device-user';
 
@@ -141,6 +141,56 @@ function AccountSection() {
   );
 }
 
+/** Settings → Voice → "Check microphone": what the phone reports about speech input. */
+function MicCheck() {
+  const [result, setResult] = useState(null);
+  const [checking, setChecking] = useState(false);
+
+  const run = async () => {
+    setChecking(true);
+    try {
+      await ensureVoicePermission().catch(() => null);
+      setResult(await voiceDiagnostics());
+    } finally {
+      setChecking(false);
+    }
+  };
+
+  let summary = null;
+  if (result) {
+    if (!result.module) summary = { ok: false, text: 'Speech recognition is not included in this version of the app (Expo Go). Install the Play Store or APK build.' };
+    else if (result.permission === 'blocked') summary = { ok: false, text: 'Microphone permission is turned off for Tira.', settings: true };
+    else if (result.permission !== 'granted') summary = { ok: false, text: 'Tira has not been allowed to use the microphone yet.', settings: true };
+    else if (result.platform === 'android' && (result.services || []).length === 0)
+      summary = { ok: false, text: 'No speech recognition service found. Install or update the Google app from the Play Store.' };
+    else summary = { ok: true, text: 'Microphone and speech recognition are ready. Tap the mic on the Talk screen.' };
+  }
+
+  return (
+    <View style={{ gap: space(1.25) }}>
+      <Button label={checking ? 'Checking…' : 'Check microphone'} icon="mic-outline" onPress={run} disabled={checking} hint="Checks microphone permission and speech recognition" />
+      {summary ? (
+        <View style={[styles.micResult, { borderColor: summary.ok ? colors.listening : colors.danger }]} accessibilityLiveRegion="polite">
+          <View style={styles.syncRowInner}>
+            <Ionicons name={summary.ok ? 'checkmark-circle' : 'alert-circle'} size={20} color={summary.ok ? colors.listening : colors.danger} />
+            <Text style={[styles.rowLabel, { flex: 1 }]}>{summary.text}</Text>
+          </View>
+          {result?.module ? (
+            <Text style={styles.micDetail} selectable>
+              Permission: {result.permission}
+              {result.platform === 'android'
+                ? `\nSpeech services: ${(result.services || []).join(', ') || 'none'}\nDefault: ${result.defaultService || 'none'}`
+                : ''}
+              {`\nReports available: ${String(result.available)}`}
+            </Text>
+          ) : null}
+          {summary.settings ? <Button label="Open phone settings" icon="open-outline" onPress={openAppSettings} /> : null}
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
 export default function SettingsScreen() {
   const { settings, updateSettings, voiceAvailable, clearConversation, refreshData, dataVersion } = useTira();
   const { status } = useAuth();
@@ -237,6 +287,7 @@ export default function SettingsScreen() {
           }
           hint="Plays a sample of Tira's voice"
         />
+        <MicCheck />
       </Section>
 
       <Section title="About you">
@@ -315,6 +366,9 @@ const styles = StyleSheet.create({
     paddingVertical: space(1),
     paddingHorizontal: space(1.5),
   },
+  micResult: { borderWidth: 1.5, borderRadius: radius.control, padding: space(1.5), gap: space(1) },
+  syncRowInner: { flexDirection: 'row', alignItems: 'center', gap: space(1) },
+  micDetail: { color: colors.textMuted, fontFamily: fonts.body, fontSize: type.tiny, lineHeight: 21 },
   syncText: { fontFamily: fonts.bodyBold, fontSize: type.tiny, flexShrink: 1 },
   error: { color: colors.danger, fontFamily: fonts.body, fontSize: type.small },
 

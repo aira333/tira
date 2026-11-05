@@ -2,6 +2,7 @@
   "expo": {
     "name": "Tira",
     "slug": "tira",
+    "owner": "saumiinturis-team",
     "scheme": "tira",
     "version": "1.0.0",
     "orientation": "portrait",
@@ -14,7 +15,9 @@
       "infoPlist": {
         "LSApplicationQueriesSchemes": [
           "tel"
-        ]
+        ],
+        "NSSpeechRecognitionUsageDescription": "Tira turns your speech into text to understand your requests.",
+        "NSMicrophoneUsageDescription": "Tira listens to your voice so you can manage appointments, lists, and rides hands-free."
       }
     },
     "android": {
@@ -70,6 +73,12 @@
     ],
     "experiments": {
       "typedRoutes": false
+    },
+    "extra": {
+      "router": {},
+      "eas": {
+        "projectId": "b0df8130-7a7c-475a-9233-1cba535bc184"
+      }
     }
   }
 }

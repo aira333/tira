@@ -6,8 +6,7 @@ import {
   ActivityIndicator,
   FlatList,
   Image,
-  KeyboardAvoidingView,
-  Platform,
+  Keyboard,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -22,6 +21,8 @@ import { useAuth } from '../../tira/AuthProvider';
 import MicOrb from '../../tira/components/MicOrb';
 import Wordmark from '../../tira/components/Wordmark';
 import { useTira } from '../../tira/TiraProvider';
+import { useKeyboardOverlap } from '../../tira/useKeyboardOverlap';
+import { openAppSettings } from '../../tira/voice';
 import { colors, fonts, radius, shadow, space, type } from '../../tira/theme';
 
 const STATUS_LABEL = {
@@ -220,9 +221,27 @@ export default function TalkScreen() {
     repeatLast,
   } = useTira();
   const [draft, setDraft] = useState('');
-  const [typing, setTyping] = useState(false);
+  const [typing, setTyping] = useState(!voiceAvailable);
   const listRef = useRef(null);
-  const showInput = typing || !voiceAvailable;
+  const inputRef = useRef(null);
+  const { viewRef, onLayout, overlap, keyboardVisible } = useKeyboardOverlap();
+
+  // Without speech recognition (Expo Go), typing is the only mode.
+  useEffect(() => {
+    if (!voiceAvailable) setTyping(true);
+  }, [voiceAvailable]);
+
+  // Keyboard closed with nothing typed: back to voice mode.
+  const wasKeyboardVisible = useRef(false);
+  useEffect(() => {
+    if (wasKeyboardVisible.current && !keyboardVisible && !draft.trim() && voiceAvailable) setTyping(false);
+    wasKeyboardVisible.current = keyboardVisible;
+  }, [keyboardVisible, draft, voiceAvailable]);
+
+  // Keep the latest message visible above the keyboard.
+  useEffect(() => {
+    if (overlap > 0) setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 50);
+  }, [overlap]);
 
   useEffect(() => {
     const last = messages[messages.length - 1];
@@ -239,6 +258,18 @@ export default function TalkScreen() {
     send(text);
   };
 
+  const startTyping = () => {
+    interrupt();
+    setTyping(true);
+    setTimeout(() => inputRef.current?.focus(), 60);
+  };
+
+  const backToVoice = () => {
+    Keyboard.dismiss();
+    setTyping(false);
+    if (status !== 'listening') startListening();
+  };
+
   const onMicPress = () => {
     if (status === 'listening' || status === 'speaking') {
       interrupt();
@@ -247,44 +278,97 @@ export default function TalkScreen() {
     startListening();
   };
 
-  const hint = !voiceAvailable
-    ? 'Voice input needs the installed app build. Type below.'
-    : settings.handsFree && status === 'listening'
+  const hint =
+    settings.handsFree && status === 'listening'
       ? `Hands-free is on · say "${brand.displayName}, …"`
       : STATUS_LABEL[status];
 
-  return (
-    <View style={styles.container}>
-      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <FlatList
-          ref={listRef}
-          data={messages}
-          keyExtractor={(m) => m.id}
-          renderItem={({ item }) => <Bubble item={item} />}
-          contentContainerStyle={styles.list}
-          initialNumToRender={200}
-          windowSize={50}
-          onContentSizeChange={() => listRef.current?.scrollToEnd({ animated: true })}
-          ListHeaderComponent={
-            <View style={{ gap: space(2.5), marginBottom: space(1) }}>
-              <Header />
-              <DayCard />
-            </View>
-          }
-          ListEmptyComponent={
-            ready ? null : <ActivityIndicator color={colors.accent} size="large" style={{ marginTop: 40 }} />
-          }
-          ListFooterComponent={
-            partial ? (
-              <View style={[styles.bubbleRow, { justifyContent: 'flex-end' }]}>
-                <View style={[styles.bubble, styles.userBubble, { opacity: 0.55 }]}>
-                  <Text style={[styles.bubbleText, styles.userBubbleText]}>{partial}</Text>
-                </View>
-              </View>
-            ) : null
-          }
-        />
+  const errorBanner = voiceError ? (
+    <View style={styles.errorBox} accessibilityLiveRegion="polite">
+      <Ionicons name="alert-circle-outline" size={20} color={colors.danger} />
+      <Text style={styles.error}>{voiceError.message}</Text>
+      {voiceError.needsSettings ? (
+        <Pressable onPress={openAppSettings} accessibilityRole="button" style={styles.errorAction}>
+          <Text style={styles.errorActionText}>Open settings</Text>
+        </Pressable>
+      ) : null}
+    </View>
+  ) : null;
 
+  return (
+    <View ref={viewRef} onLayout={onLayout} style={[styles.container, { paddingBottom: overlap }]}>
+      <FlatList
+        ref={listRef}
+        data={messages}
+        keyExtractor={(m) => m.id}
+        renderItem={({ item }) => <Bubble item={item} />}
+        contentContainerStyle={styles.list}
+        initialNumToRender={200}
+        windowSize={50}
+        keyboardShouldPersistTaps="handled"
+        onContentSizeChange={() => listRef.current?.scrollToEnd({ animated: true })}
+        ListHeaderComponent={
+          <View style={{ gap: space(2.5), marginBottom: space(1) }}>
+            <Header />
+            {typing && keyboardVisible ? null : <DayCard />}
+          </View>
+        }
+        ListEmptyComponent={
+          ready ? null : <ActivityIndicator color={colors.accent} size="large" style={{ marginTop: 40 }} />
+        }
+        ListFooterComponent={
+          partial ? (
+            <View style={[styles.bubbleRow, { justifyContent: 'flex-end' }]}>
+              <View style={[styles.bubble, styles.userBubble, { opacity: 0.55 }]}>
+                <Text style={[styles.bubbleText, styles.userBubbleText]}>{partial}</Text>
+              </View>
+            </View>
+          ) : null
+        }
+      />
+
+      {typing ? (
+        /* Typing mode: compact bar that sits on top of the keyboard */
+        <View style={[styles.dock, styles.dockTyping]}>
+          {errorBanner}
+          <View style={styles.inputRow}>
+            {voiceAvailable ? (
+              <Pressable
+                onPress={backToVoice}
+                accessibilityRole="button"
+                accessibilityLabel={`Speak to ${brand.displayName} instead`}
+                style={({ pressed }) => [styles.smallMic, pressed && { opacity: 0.8 }]}
+              >
+                <Ionicons name="mic" size={24} color={colors.accentText} />
+              </Pressable>
+            ) : null}
+            <TextInput
+              ref={inputRef}
+              value={draft}
+              onChangeText={setDraft}
+              onSubmitEditing={submit}
+              onFocus={() => setTyping(true)}
+              placeholder={`Message ${brand.displayName}…`}
+              placeholderTextColor={colors.textMuted}
+              style={styles.input}
+              returnKeyType="send"
+              submitBehavior="submit"
+              accessibilityLabel={`Type a message to ${brand.displayName}`}
+              editable={ready}
+            />
+            <Pressable
+              onPress={submit}
+              disabled={!draft.trim()}
+              accessibilityRole="button"
+              accessibilityLabel="Send"
+              style={({ pressed }) => [styles.send, !draft.trim() && { opacity: 0.4 }, pressed && { opacity: 0.85 }]}
+            >
+              <Ionicons name="arrow-up" size={24} color={colors.accentText} />
+            </Pressable>
+          </View>
+        </View>
+      ) : (
+        /* Voice mode: chips + big mic */
         <View style={styles.dock}>
           <ScrollView
             horizontal
@@ -307,18 +391,14 @@ export default function TalkScreen() {
             ))}
           </ScrollView>
 
-          {voiceError ? (
-            <Text style={styles.error} accessibilityLiveRegion="polite">
-              {voiceError}
-            </Text>
-          ) : null}
+          {errorBanner}
 
           <View style={styles.controls}>
             <RoundButton label="Repeat" iconName="refresh" onPress={repeatLast} disabled={!ready || messages.length === 0} />
             <MicOrb
               status={status}
               onPress={onMicPress}
-              disabled={!ready || (!voiceAvailable && status !== 'speaking') || status === 'thinking'}
+              disabled={!ready || status === 'thinking'}
               accessibilityLabel={
                 status === 'listening'
                   ? 'Stop listening'
@@ -327,43 +407,13 @@ export default function TalkScreen() {
                     : `Talk to ${brand.displayName}`
               }
             />
-            <RoundButton
-              label={showInput && voiceAvailable ? 'Hide' : 'Type'}
-              iconName="keypad-outline"
-              onPress={() => setTyping((t) => !t)}
-              disabled={!voiceAvailable}
-            />
+            <RoundButton label="Type" iconName="keypad-outline" onPress={startTyping} />
           </View>
           <Text style={styles.status} accessibilityLiveRegion="polite">
             {hint}
           </Text>
-
-          {showInput ? (
-            <View style={styles.inputRow}>
-              <TextInput
-                value={draft}
-                onChangeText={setDraft}
-                onSubmitEditing={submit}
-                placeholder={`Message ${brand.displayName}…`}
-                placeholderTextColor={colors.textMuted}
-                style={styles.input}
-                returnKeyType="send"
-                accessibilityLabel={`Type a message to ${brand.displayName}`}
-                editable={ready}
-                autoFocus={typing}
-              />
-              <Pressable
-                onPress={submit}
-                accessibilityRole="button"
-                accessibilityLabel="Send"
-                style={({ pressed }) => [styles.send, pressed && { opacity: 0.85 }]}
-              >
-                <Ionicons name="arrow-up" size={24} color={colors.accentText} />
-              </Pressable>
-            </View>
-          ) : null}
         </View>
-      </KeyboardAvoidingView>
+      )}
     </View>
   );
 }
@@ -456,7 +506,35 @@ const styles = StyleSheet.create({
     minHeight: 44,
   },
   chipText: { color: colors.text, fontFamily: fonts.bodyBold, fontSize: type.tiny + 1 },
-  error: { color: colors.danger, fontFamily: fonts.body, fontSize: type.small, paddingHorizontal: space(2), paddingTop: space(1) },
+  errorBox: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: space(1),
+    marginHorizontal: space(2),
+    marginTop: space(1),
+    marginBottom: space(0.5),
+    padding: space(1.5),
+    borderRadius: radius.control,
+    backgroundColor: '#FBEDEC',
+  },
+  error: { color: colors.danger, fontFamily: fonts.body, fontSize: type.small, flex: 1, minWidth: 180, lineHeight: 23 },
+  errorAction: {
+    paddingVertical: space(1),
+    paddingHorizontal: space(1.5),
+    borderRadius: radius.pill,
+    backgroundColor: colors.danger,
+  },
+  errorActionText: { color: '#FFFFFF', fontFamily: fonts.bodyBold, fontSize: type.tiny },
+  dockTyping: { paddingTop: space(1.25), paddingBottom: space(1.25), borderTopLeftRadius: 22, borderTopRightRadius: 22 },
+  smallMic: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    backgroundColor: colors.accent,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   controls: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -481,8 +559,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: space(1),
-    paddingHorizontal: space(2),
-    marginTop: space(1.5),
+    paddingHorizontal: space(1.5),
   },
   input: {
     flex: 1,

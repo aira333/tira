@@ -69,6 +69,7 @@ export function TiraProvider({ children }) {
     if (!recognizer.available) return null;
     setStatus('listening');
     setPartial('');
+    setVoiceError(null);
     const session = recognizer.listenOnce({ onPartial: setPartial });
     listenRef.current = session;
     try {
@@ -78,11 +79,10 @@ export function TiraProvider({ children }) {
       return text;
     } catch (e) {
       if (token !== loopTokenRef.current) return null;
-      setVoiceError(
-        e?.code === 'not-allowed'
-          ? 'Tira needs microphone and speech recognition permission. You can turn them on in your phone settings.'
-          : `I had trouble hearing you (${e?.code || e?.message}).`,
-      );
+      const message = e?.friendly || `I had trouble hearing you (${e?.code || e?.message}).`;
+      setVoiceError({ message, code: e?.code || 'unknown', needsSettings: e?.code === 'not-allowed' });
+      // People who can't see the screen should hear what went wrong.
+      if (settingsRef.current.speakReplies) speak(message, { rate: settingsRef.current.speechRate });
       if (e?.code === 'not-allowed') {
         settingsRef.current = { ...settingsRef.current, handsFree: false };
         setSettings(settingsRef.current);
