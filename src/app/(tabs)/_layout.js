@@ -31,6 +31,7 @@ export default function TabsLayout() {
         tabBarInactiveTintColor: colors.textMuted,
         tabBarLabelStyle: { fontFamily: fonts.bodyBold, fontSize: 14 },
         sceneStyle: { backgroundColor: colors.bg },
+        tabBarHideOnKeyboard: true,
       }}
     >
       <Tabs.Screen
