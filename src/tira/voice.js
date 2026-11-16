@@ -110,18 +110,30 @@ function attempt(servicePackage, opts, register) {
 
     subs.push(
       SR.addListener('result', (event) => {
-        const text = event?.results?.[0]?.transcript || '';
-        latest = text;
-        if (event?.isFinal) finalText = text;
-        else opts.onPartial?.(text);
+        const text = (event?.results?.[0]?.transcript || '').trim();
+        // Some Android services end with an empty "final" result after the
+        // partials; never let that wipe out what we already heard.
+        if (text) latest = text;
+        if (event?.isFinal) {
+          if (text) finalText = text;
+          // A final result is the answer; don't wait for 'end' (some services are slow to send it).
+          if (finalText || latest) finish(resolve, finalText || latest);
+        } else if (text) {
+          opts.onPartial?.(text);
+        }
       }),
     );
     subs.push(
       SR.addListener('error', (event) => {
         const code = event?.error;
+        // Already heard something? Use it, whatever the service says afterwards.
+        if (finalText || latest) {
+          finish(resolve, finalText || latest);
+          return;
+        }
         // Silence and "no match" are normal outcomes, not failures.
         if (code === 'no-speech' || code === 'speech-timeout' || code === 'aborted' || code === 'no-match') {
-          finish(resolve, (finalText || latest).trim());
+          finish(resolve, '');
           return;
         }
         const err = new Error(event?.message || code || 'speech error');
@@ -129,10 +141,28 @@ function attempt(servicePackage, opts, register) {
         finish(reject, err);
       }),
     );
-    subs.push(SR.addListener('nomatch', () => finish(resolve, '')));
+    subs.push(SR.addListener('nomatch', () => finish(resolve, finalText || latest)));
     subs.push(SR.addListener('end', () => finish(resolve, (finalText || latest).trim())));
+    subs.push(
+      SR.addListener('speechend', () => {
+        // The last partial usually lands a few ms after end-of-speech.
+        setTimeout(() => {
+          if (finalText || latest) {
+            finish(resolve, finalText || latest);
+            try {
+              SR.stop();
+            } catch {
+              /* already stopped */
+            }
+          }
+        }, 350);
+      }),
+    );
 
-    register(() => finish(resolve, null)); // cancelled
+    register({
+      cancel: () => finish(resolve, null), // throw away what was heard
+      done: () => finish(resolve, finalText || latest), // use what was heard so far
+    });
 
     const options = {
       lang: 'en-US',
@@ -170,7 +200,7 @@ function attempt(servicePackage, opts, register) {
  * @returns {{ promise: Promise<string|null>, stop: () => void, abort: () => void }}
  */
 function listenOnce(opts = {}) {
-  let cancel = () => {};
+  let controls = { cancel: () => {}, done: () => {} };
   let aborted = false;
 
   const promise = (async () => {
@@ -188,8 +218,8 @@ function listenOnce(opts = {}) {
     for (const service of candidates) {
       if (aborted) return null;
       try {
-        return await attempt(service, opts, (fn) => {
-          cancel = fn;
+        return await attempt(service, opts, (c) => {
+          controls = c;
         });
       } catch (e) {
         lastErr = e;
@@ -203,6 +233,7 @@ function listenOnce(opts = {}) {
   return {
     promise,
     stop: () => {
+      controls.done();
       try {
         SR.stop();
       } catch {
@@ -216,7 +247,7 @@ function listenOnce(opts = {}) {
       } catch {
         /* already stopped */
       }
-      cancel();
+      controls.cancel();
     },
   };
 }

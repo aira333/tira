@@ -217,10 +217,17 @@ export default function TalkScreen() {
     voiceError,
     send,
     startListening,
+    finishListening,
     interrupt,
     repeatLast,
   } = useTira();
-  const [draft, setDraft] = useState('');
+  const draftRef = useRef('');
+  const [hasDraft, setHasDraft] = useState(false);
+  const onChangeDraft = (t) => {
+    draftRef.current = t;
+    const has = t.trim().length > 0;
+    setHasDraft((prev) => (prev === has ? prev : has));
+  };
   const [typing, setTyping] = useState(!voiceAvailable);
   const listRef = useRef(null);
   const inputRef = useRef(null);
@@ -234,9 +241,9 @@ export default function TalkScreen() {
   // Keyboard closed with nothing typed: back to voice mode.
   const wasKeyboardVisible = useRef(false);
   useEffect(() => {
-    if (wasKeyboardVisible.current && !keyboardVisible && !draft.trim() && voiceAvailable) setTyping(false);
+    if (wasKeyboardVisible.current && !keyboardVisible && !draftRef.current.trim() && voiceAvailable) setTyping(false);
     wasKeyboardVisible.current = keyboardVisible;
-  }, [keyboardVisible, draft, voiceAvailable]);
+  }, [keyboardVisible, voiceAvailable]);
 
   // Keep the latest message visible above the keyboard.
   useEffect(() => {
@@ -252,9 +259,11 @@ export default function TalkScreen() {
   }, [messages, settings.speakReplies]);
 
   const submit = () => {
-    const text = draft.trim();
+    const text = draftRef.current.trim();
     if (!text) return;
-    setDraft('');
+    draftRef.current = '';
+    setHasDraft(false);
+    inputRef.current?.clear();
     send(text);
   };
 
@@ -271,7 +280,11 @@ export default function TalkScreen() {
   };
 
   const onMicPress = () => {
-    if (status === 'listening' || status === 'speaking') {
+    if (status === 'listening') {
+      finishListening(); // done talking: send what was heard
+      return;
+    }
+    if (status === 'speaking') {
       interrupt();
       return;
     }
@@ -344,8 +357,8 @@ export default function TalkScreen() {
             ) : null}
             <TextInput
               ref={inputRef}
-              value={draft}
-              onChangeText={setDraft}
+              defaultValue=""
+              onChangeText={onChangeDraft}
               onSubmitEditing={submit}
               onFocus={() => setTyping(true)}
               placeholder={`Message ${brand.displayName}…`}
@@ -358,10 +371,10 @@ export default function TalkScreen() {
             />
             <Pressable
               onPress={submit}
-              disabled={!draft.trim()}
+              disabled={!hasDraft}
               accessibilityRole="button"
               accessibilityLabel="Send"
-              style={({ pressed }) => [styles.send, !draft.trim() && { opacity: 0.4 }, pressed && { opacity: 0.85 }]}
+              style={({ pressed }) => [styles.send, !hasDraft && { opacity: 0.4 }, pressed && { opacity: 0.85 }]}
             >
               <Ionicons name="arrow-up" size={24} color={colors.accentText} />
             </Pressable>
@@ -401,7 +414,7 @@ export default function TalkScreen() {
               disabled={!ready || status === 'thinking'}
               accessibilityLabel={
                 status === 'listening'
-                  ? 'Stop listening'
+                  ? 'Done talking, send'
                   : status === 'speaking'
                     ? 'Stop speaking'
                     : `Talk to ${brand.displayName}`

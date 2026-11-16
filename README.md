@@ -50,6 +50,12 @@ Tira runs on the phone and doesn't need Alexa or AWS. Customers can sign in with
 
 ---
 
+## More documentation
+
+- [Technical documentation](docs/TECHNICAL_DOCUMENTATION.md): how Tira works inside (engine, voice, sync, auth, build and release, debugging)
+- [AWS vs Supabase report](docs/reports/AWS_VS_SUPABASE.md): cost-benefit analysis at 1k–1M users, and sharing one database with Audio Buddy
+- [Cloud setup](docs/CLOUD_SETUP.md) · [Google Play listing](docs/play-store/LISTING.md)
+
 ## Contents
 
 1. [Prerequisites](#1-prerequisites)
