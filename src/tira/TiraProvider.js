@@ -203,7 +203,12 @@ export function TiraProvider({ children }) {
     }
   }, [cancelListening, listen, runWakeLoop, send]);
 
-  /** Stop talking and listening right now. */
+  /** "I'm done talking": stop the mic and send what was heard. */
+  const finishListening = useCallback(() => {
+    listenRef.current?.stop();
+  }, []);
+
+  /** Stop talking and listening right now (discards anything half-heard). */
   const interrupt = useCallback(() => {
     cancelListening();
     stopSpeaking();
@@ -264,7 +269,13 @@ export function TiraProvider({ children }) {
 
   // Boot (and re-boot on sign-in / sign-out): storage → engine → greeting.
   const givenName = profile?.givenName || '';
+  // Re-boot only when the account itself changes (guest ↔ signed in, or another user),
+  // never just because the same account's adapter object was recreated.
+  const adapterKey = adapter ? adapter.key || 'local' : null;
+  const adapterRef = useRef(adapter);
+  adapterRef.current = adapter;
   useEffect(() => {
+    const adapter = adapterRef.current;
     if (!adapter) {
       setReady(false);
       return undefined;
@@ -297,11 +308,14 @@ export function TiraProvider({ children }) {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [adapter]);
+  }, [adapterKey]);
 
   // Pause the mic when the app leaves the foreground.
   useEffect(() => {
     const sub = AppState.addEventListener('change', (state) => {
+      // 'inactive' is a brief blip (permission dialogs, notification shade); only a real
+      // trip to the background should stop the mic.
+      if (state === 'inactive') return;
       const active = state === 'active';
       appActiveRef.current = active;
       if (!active) {
@@ -326,6 +340,7 @@ export function TiraProvider({ children }) {
       voiceError,
       send,
       startListening,
+      finishListening,
       interrupt,
       updateSettings,
       refreshData,
@@ -347,6 +362,7 @@ export function TiraProvider({ children }) {
       voiceError,
       send,
       startListening,
+      finishListening,
       interrupt,
       updateSettings,
       refreshData,
