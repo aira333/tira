@@ -20,6 +20,7 @@ import brand from '../../engine/brand';
 import { useAuth } from '../../tira/AuthProvider';
 import MicOrb from '../../tira/components/MicOrb';
 import Wordmark from '../../tira/components/Wordmark';
+import { subjectLabel } from '../../engine/subject';
 import { useTira } from '../../tira/TiraProvider';
 import { useKeyboardOverlap } from '../../tira/useKeyboardOverlap';
 import { openAppSettings } from '../../tira/voice';
@@ -53,9 +54,9 @@ function titleCase(s) {
   return String(s || '').replace(/\b([a-z])/g, (c) => c.toUpperCase());
 }
 
+/** "Dr. Smith", "MRI", "Hairdresser": only people get "Dr.". */
 function doctorLabel(name) {
-  const n = titleCase(name);
-  return /^(dr\.?|doctor)\b/i.test(n) ? n : `Dr. ${n}`;
+  return subjectLabel(name);
 }
 
 function whenLabel(iso) {

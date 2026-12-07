@@ -4,6 +4,7 @@
 
 const platform = require('../platform');
 const safeLog = require('../log');
+const { subjectPhrase } = require('../subject');
 
 /** Kept for API parity; Tira asks for notification permission in-app instead. */
 const REMINDERS_PERMISSION = 'notifications';
@@ -44,7 +45,7 @@ async function defaultCreateAppointmentReminder({ scheduledTimeIso, doctorName, 
   try {
     const result = await platform.scheduleReminder({
       fireAtIso: scheduledTimeIso,
-      title: `Appointment with ${doctorName || 'your doctor'}`,
+      title: doctorName ? `Appointment ${subjectPhrase(doctorName)}` : 'Appointment reminder',
       body: `Your appointment is in ${formatLeadForSpeech(leadMinutes)}.`,
     });
     if (result?.ok) return { ok: true, alertToken: result.id || null };

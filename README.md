@@ -116,7 +116,7 @@ The conversation engine runs under plain Node, so you can test it without a phon
 npm test
 ```
 
-You should see `16 passed, 0 failed` (conversations) and `6 passed, 0 failed` (cloud sync). To print every turn of every conversation:
+You should see `24 passed, 0 failed` (conversations), `125 passed, 0 failed` (scenarios: past dates, every way of adding/asking/moving/deleting, lists, rides, small talk) and `6 passed, 0 failed` (cloud sync). To print every turn of every conversation:
 
 ```bash
 npm run test:verbose

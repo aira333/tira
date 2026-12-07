@@ -114,7 +114,7 @@ function promptForRideStep(dialogue) {
     }
     case STEPS.PICKUP_DATE:
       return {
-        speak: 'What date do you need the ride? For example, tomorrow.',
+        speak: `${slots.pastNotice ? `${slots.pastNotice} ` : ''}What date do you need the ride? For example, tomorrow.`,
         reprompt: 'Please say a pickup date.',
       };
     case STEPS.PICKUP_TIME: {
@@ -343,6 +343,14 @@ async function prepareRideToLocation(
       slots,
       promptId: STEPS.DESTINATION,
     };
+  }
+  // A pickup day that already passed ("yesterday", "November 10"): say so.
+  const isoDay = normalizePickupDate(slots.pickupDate);
+  const today = new Date();
+  const todayIso = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+  if (isoDay && isoDay < todayIso) {
+    slots.pickupDate = null;
+    slots.pastNotice = 'That day has already passed.';
   }
   if (!normalizePickupDate(slots.pickupDate)) {
     return {

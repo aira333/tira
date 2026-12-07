@@ -4,6 +4,8 @@
 
 const store = require('./store');
 const brand = require('./brand');
+const { parseDateAnswer } = require('./dialogue/parsers');
+const { subjectKind, fixAcronyms } = require('./subject');
 
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const MONTHS = [
@@ -13,7 +15,7 @@ const MONTHS = [
 
 const BRIEFING_RE =
   /^(?:(?:good )?(?:morning|afternoon|evening)[,. ]+)?(?:what(?:'s| is) (?:my day(?: look(?:ing)? like)?|on (?:for )?today|(?:my )?(?:plan|schedule|agenda) (?:for )?today|happening today)|what do i have (?:on |going on )?today|(?:give me )?(?:my )?(?:daily )?(?:briefing|summary|rundown)|how(?:'s| is| does) my day(?: look(?:ing)?)?|brief me|plan my day|my day)[.?!]*$/i;
-const NEXT_RE = /^(?:what(?:'s| is) next|what(?:'s| is) (?:my )?next (?:appointment|thing|up)|when is my next appointment|what(?:'s| is) up next|up next)[.?!]*$/i;
+const NEXT_RE = /^(?:what(?:'s| is) next|what(?:'s| is) (?:my )?next (?:appointment|thing|up)|when(?:'s| is) my next appointment|what(?:'s| is) up next|up next)[.?!]*$/i;
 const TIME_RE = /^(?:what(?:'s| is) the time|what time is it(?: now)?|tell me the time|time please|the time)[.?!]*$/i;
 const DATE_RE = /^(?:what(?:'s| is) (?:the date|today'?s date|today)|what day is (?:it|today)|what(?:'s| is) the day today|today'?s date)[.?!]*$/i;
 const REPEAT_RE = /^(?:repeat(?: that)?(?: please)?|say (?:that|it) again|what did you say|come again|pardon|sorry what|once more|again)[.?!]*$/i;
@@ -39,6 +41,13 @@ function spokenTime(d) {
 }
 
 function doctor(name) {
+  const kind = subjectKind(name);
+  if (kind === 'procedure') return `your ${fixAcronyms(String(name).trim())}`;
+  if (kind === 'service') return `the ${String(name).trim().replace(/^the\s+/i, '')}`;
+  return doctorPerson(name);
+}
+
+function doctorPerson(name) {
   const n = String(name || '').trim();
   if (!n) return 'your doctor';
   const cased = n.replace(/\b([a-z])/g, (c) => c.toUpperCase());
@@ -118,6 +127,74 @@ async function buildBriefing(userId, now = new Date()) {
   };
 }
 
+// "do I have any appointments tomorrow", "what's on Friday", "am I free next week"
+const DAY_Q_RE =
+  /\b(appointments?|anything|scheduled|busy|free|booked|plans?)\b|\bwhat\s+(?:do|have)\s+i\s+(?:have|got)\b|\bwhat(?:'s|s| is)\s+on\s+(?!my\b|the\b)/i;
+const DAY_WORD_RE =
+  /\b(today|tonight|tomorrow|this week|next week|this weekend|the weekend|weekend|monday|tuesday|wednesday|thursday|friday|saturday|sunday|january|february|march|april|may|june|july|august|september|october|november|december|\d{1,2}(?:st|nd|rd|th))\b/i;
+const NOT_A_QUESTION_RE = /^(add|book|schedule|set|make|delete|remove|cancel|move|reschedule|change|push|postpone|bump|shift|rebook|request|call|i have an?\b|i've got|i got an?\b|i need)\b/i;
+
+function startOfDay(d) {
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate());
+}
+
+function addDays(d, n) {
+  const x = new Date(d);
+  x.setDate(x.getDate() + n);
+  return x;
+}
+
+/** @returns {null | { from: Date, to: Date, label: string, single: boolean }} */
+function dayRangeFor(text, now = new Date()) {
+  const t = text.toLowerCase();
+  const today = startOfDay(now);
+  if (/\btoday\b|\btonight\b/.test(t)) return { from: today, to: addDays(today, 1), label: 'today', single: true };
+  if (/\btomorrow\b/.test(t)) return { from: addDays(today, 1), to: addDays(today, 2), label: 'tomorrow', single: true };
+  if (/\bthis week\b/.test(t)) {
+    const end = addDays(today, 7 - today.getDay()); // through Saturday night
+    return { from: today, to: addDays(end, 1), label: 'this week', single: false };
+  }
+  if (/\bnext week\b/.test(t)) {
+    const nextMon = addDays(today, ((8 - today.getDay()) % 7) || 7);
+    return { from: nextMon, to: addDays(nextMon, 7), label: 'next week', single: false };
+  }
+  if (/\bweekend\b/.test(t)) {
+    const sat = addDays(today, (6 - today.getDay() + 7) % 7);
+    return { from: sat, to: addDays(sat, 2), label: 'this weekend', single: false };
+  }
+  const parsed = parseDateAnswer(text);
+  if (parsed?.date) {
+    const [y, m, d] = parsed.date.split('-').map(Number);
+    const from = new Date(y, m - 1, d);
+    return { from, to: addDays(from, 1), label: null, single: true };
+  }
+  return null;
+}
+
+async function daySpeech(userId, range) {
+  const apts = await store.queryAppointmentsByDateRange(userId, {
+    fromIso: range.from.toISOString(),
+    toIso: range.to.toISOString(),
+  });
+  const dayName = spokenDate(range.from);
+  const when = range.single
+    ? range.label
+      ? `${range.label}, ${dayName}`
+      : `on ${dayName}`
+    : range.label;
+  if (!apts.length) {
+    return `You have no appointments ${when}. What else can I help you with?`;
+  }
+  const items = apts.map((a) => {
+    const d = new Date(a.dateTime);
+    const loc = realLocation(a.location);
+    const day = range.single ? '' : ` on ${spokenDate(d)}`;
+    return `${doctor(a.doctorName)}${day} at ${spokenTime(d)}${loc ? ` at ${loc}` : ''}`;
+  });
+  const lead = when.charAt(0).toUpperCase() + when.slice(1);
+  return `${lead}, you have ${plural(apts.length, 'appointment', 'appointments')}: ${listWords(items)}. What else can I help you with?`;
+}
+
 async function nextAppointmentSpeech(userId) {
   const apts = await upcoming(userId);
   if (!apts.length) {
@@ -125,9 +202,10 @@ async function nextAppointmentSpeech(userId) {
   }
   const a = apts[0];
   const d = new Date(a.dateTime);
-  const when = sameDay(d, new Date()) ? `today at ${spokenTime(d)}` : `${spokenDate(d)} at ${spokenTime(d)}`;
+  const when = sameDay(d, new Date()) ? `today at ${spokenTime(d)}` : `on ${spokenDate(d)} at ${spokenTime(d)}`;
   const loc = realLocation(a.location);
-  return `Your next appointment is with ${doctor(a.doctorName)} ${when}${loc ? ` at ${loc}` : ''}. What else can I help you with?`;
+  const prep = subjectKind(a.doctorName) === 'procedure' ? 'for' : 'with';
+  return `Your next appointment is ${prep} ${doctor(a.doctorName)} ${when}${loc ? ` at ${loc}` : ''}. What else can I help you with?`;
 }
 
 /**
@@ -144,10 +222,22 @@ async function handleExtras(text, ctx) {
     return { ...ctx.lastReply, repeated: true };
   }
 
-  // The rest only when Tira isn't waiting for an answer.
-  if (ctx.midDialogue) return null;
+  // The rest only when Tira isn't waiting for an answer — except the clock and the
+  // date, which are answered and then the open question is asked again.
+  if (ctx.midDialogue) {
+    const again = ctx.lastReply?.speech ? ` ${ctx.lastReply.speech}` : '';
+    if (TIME_RE.test(t)) return { ...reply(`It's ${spokenTime(new Date())}.${again}`), keepsDialogue: true };
+    if (DATE_RE.test(t)) {
+      return { ...reply(`Today is ${spokenDate(new Date())}, ${new Date().getFullYear()}.${again}`), keepsDialogue: true };
+    }
+    return null;
+  }
 
   if (BRIEFING_RE.test(t)) return reply((await buildBriefing(ctx.userId)).speech);
+  if (DAY_Q_RE.test(t) && DAY_WORD_RE.test(t) && !NOT_A_QUESTION_RE.test(t) && !/\b(list|shopping|to[\s-]?do)\b/i.test(t)) {
+    const range = dayRangeFor(t);
+    if (range) return reply(await daySpeech(ctx.userId, range));
+  }
   if (NEXT_RE.test(t)) return reply(await nextAppointmentSpeech(ctx.userId));
   if (TIME_RE.test(t)) return reply(`It's ${spokenTime(new Date())}.`);
   if (DATE_RE.test(t)) return reply(`Today is ${spokenDate(new Date())}, ${new Date().getFullYear()}.`);

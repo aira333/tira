@@ -100,7 +100,8 @@ tira/
 ├── assets/                  Icons, splash, Play Store icon
 ├── docs/                    This file, cloud setup, Play listing, privacy & deletion pages (GitHub Pages)
 ├── test/
-│   ├── conversation.test.js 16 scripted conversations against the engine
+│   ├── conversation.test.js 24 scripted conversations (incl. 8 from tester feedback)
+│   ├── scenarios.test.js    125 table-driven cases: "everything a person might say"
 │   ├── cloud.test.js        6 sync tests with a fake Supabase
 │   └── chat.js              Terminal chat with spoken replies
 └── src/
@@ -171,7 +172,11 @@ The engine in `src/engine` is Audio Buddy's code with a thin compatibility layer
 | `dialogue/classify.js`, `classifyParsers.js` | Turn free text into actions (`add_appointment`, `get_shopping`, `request_ride_location`, …) with slots. |
 | `dialogue/*Flow.js` | Multi-step intake: appointments (doctor → date → time → location → duration → reminder), lists, rides, reschedule, delete. |
 | `dialogue/turnRouter.js` | Decides: continue the open question, switch topic, or classify fresh. |
-| `extras.js` | Phone-only skills that run before the engine. |
+| `extras.js` | Phone-only skills that run before the engine: briefing, what's next, **day questions** ("do I have anything tomorrow / on Friday / next week"), time, date, repeat, thanks. |
+| `editCommands.js` | Changing saved things: "change call to call Derek" / "replace milk with oat milk" (rename a list item), "remove milk" with no list named (also while Tira is collecting items), "update WTA number to …", "change my ride service to …", "what is my ride number". |
+| `listCommands.js` | List commands run before the engine: "delete that one" / "undo" (removes what was just added), "delete everything from my X list" (asks yes/no first), and ending item collection when a question or list command is said. |
+| `subject.js` | Who/what an appointment is with: doctor ("Dr. Smith"), procedure ("your MRI"), or service ("the hairdresser"). Cleans answers like "it is a hairdresser"; provides labels for screens and phrasing for speech. |
+| `dialogue/pastCheck.js` | Refuses dates/times that have passed (phone's local clock), for adding and rescheduling. |
 | `modules/*/…service.js` | Business logic, unchanged from Audio Buddy except where noted below. |
 | `store/` | Replaces DynamoDB. Same exported function names as Audio Buddy's `libs/aws-utils`, so services didn't change. |
 
@@ -183,6 +188,32 @@ The engine in `src/engine` is Audio Buddy's code with a thin compatibility layer
 - The Alexa-only rewrite that appended "list" to sentences containing "to" was narrowed; it garbled ride requests.
 - Rides call the transport service directly from the phone; the rider's own number is optional.
 - Spoken text says "Tira" and "on this phone" instead of Alexa wording.
+- **Appointments aren't only with doctors** (tester feedback): the first question is "Who or what is the appointment
+  with?"; "an MRI appointment", "with the hairdresser" are understood; screens only add "Dr." for people.
+- **No appointments in the past**: adding or moving to a passed date/time is refused with a reason. This covers
+  relative days ("yesterday", "2 days ago", "last Monday") **and** explicit dates: chrono's `forwardDate` used to roll
+  "November 10" (said on November 18) to next year and book it silently. Now a month/day without a year that passed in
+  the last 90 days is treated as this year (or last year, across New Year) and refused; older ones go to next year and
+  the year is spoken back. Rides refuse past pickup days the same way.
+- **Date parsing fixes:** "day after tomorrow" (was read as tomorrow), "this morning/evening" and "tonight" (could roll
+  to tomorrow), "the 10th" (next 10th), "half past 2", "quarter to 11", and a bare hour 1–6 ("at 3", "book a haircut
+  at 5") means PM. A time alone ("10 am") is never taken as a date: at the date question Tira keeps the time and asks
+  for the day.
+- **More ways of asking:** "I have an appointment with …", "set up an MRI on …" (no word "appointment"), "push /
+  postpone …", "cancel my appointment tomorrow" (by day), "delete all my appointments" (asks first), "when is my
+  appointment with Dr. Lee" / "when is my dentist appointment" / "when do I see the dentist" (only that one), "…with a
+  reminder 1 day before" in the first sentence.
+- **Lists:** "no" / "any store" at "which store?" makes a general *grocery* list (it used to create a store called
+  "no"); "my grocery list" needs no store question; "put apples on my Costco list"; "I bought the milk" / "got eggs"
+  ticks it off; "remind me to call mom" adds a to-do; "delete all my shopping lists" (asks first).
+- **Speech:** names are capitalized ("Smith", not "smith"); lists say "Doctor Smith", "the dentist", "your MRI";
+  "what time is it" in the middle of a question is answered and the question asked again; "Tira, Tira, …" works.
+- **Date + time at the date question** now runs the overlap check (it was skipped).
+- **Rescheduling:** with no name and one upcoming appointment it picks it; with several it offers a numbered choice;
+  "move it to 11 pm" keeps the original day; a full date+time at the time question uses both; "move … to yesterday" is a
+  reschedule, not a history question.
+- **Lists:** "add to my to do list" no longer adds an item called "to my"; questions such as "what's on my to do list"
+  are never rewritten into an add.
 
 **Wake word:** `brand.js` lists `tira` plus common speech-to-text mishearings. Requests may start with "Tira", "Hey Tira",
 "OK Tira", etc. Tapping the mic does not require the wake word.
@@ -312,7 +343,9 @@ Continue with Google
 ## 10. Device features: reminders and calls
 
 **Reminders** (`device.js` → `expo-notifications`): scheduled as local date-trigger notifications on the
-`appointment-reminders` channel. The notification ID is stored on the appointment (field `alexaReminderId`, kept from Audio
+`appointment-reminders-v2` channel (max importance, sound, strong vibration, visible on the lock screen). Android
+channel settings can't change after creation, hence "v2". Reminders are **spoken**: if Tira is open when one fires it
+reads it aloud, and tapping the notification opens Tira and reads it. The notification ID is stored on the appointment (field `alexaReminderId`, kept from Audio
 Buddy) so deleting or rescheduling cancels it. The exact-alarm permission is deliberately blocked (Play restricts it to
 alarm apps), so reminders may arrive a few minutes late.
 
@@ -363,7 +396,7 @@ pages: `https://aira333.github.io/tira/privacy/` and `/delete-account/` (GitHub 
 | 3 | First internal test build |
 | 4 | Mic service fallback, plain-language voice errors, typing mode above the keyboard, Check microphone |
 | 5 | Keep transcript when final result is empty; uncontrolled text box; ignore "inactive" app state; reboot only on account change |
-| next (not built) | Mic button while listening sends instead of cancelling; reply as soon as speech ends |
+| next (not built) | Mic button while listening sends instead of cancelling; reply as soon as speech ends; all fixes from the November tester feedback (non-doctor appointments, day questions, past dates, reschedule, list commands, spoken reminders) |
 
 ---
 
@@ -372,7 +405,9 @@ pages: `https://aira333.github.io/tira/privacy/` and `/delete-account/` (GitHub 
 ### Automated tests (Node, no phone)
 
 ```bash
-npm test            # 16 conversation tests + 6 cloud-sync tests
+npm test            # 24 conversation tests + 125 scenario tests + 6 cloud-sync tests
+npm run test:scenarios   # the 125 scenarios with every turn printed
+node test/scenarios.test.js past   # only scenarios whose name contains "past"
 npm run chat        # talk to the engine in the terminal (spoken replies on Windows)
 npm run web         # UI in the browser (no keyboard behaviour, mic only in Chrome)
 ```

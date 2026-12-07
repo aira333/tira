@@ -82,7 +82,7 @@ function startDeleteDoctorElicit() {
 
 function promptDeleteDoctor() {
   return {
-    speak: "Which doctor's appointment would you like to delete? For example, Doctor Smith.",
+    speak: "Which appointment would you like to delete? For example, Doctor Smith, the MRI, or the hairdresser.",
     reprompt: "Please say the doctor's name.",
   };
 }
@@ -91,7 +91,7 @@ function promptDeleteChoice(dialogue) {
   const list = (dialogue.slots.candidates || [])
     .map(
       (c) =>
-        `Number ${c.index}: ${c.doctorName} on ${c.date} at ${c.time}`,
+        `Number ${c.index}: ${require('../subject').spokenSubject(c.doctorName)} on ${c.date} at ${c.time}`,
     )
     .join('. ');
   return {
@@ -102,7 +102,7 @@ function promptDeleteChoice(dialogue) {
 
 function promptDeleteConfirm(selected) {
   return {
-    speak: `Just to confirm: delete ${selected.doctorName} on ${selected.date} at ${selected.time}? Say yes or no.`,
+    speak: `Just to confirm: delete ${require('../subject').spokenSubject(selected.doctorName)} on ${selected.date} at ${selected.time}? Say yes or no.`,
     reprompt: 'Say yes to delete, or no to cancel.',
   };
 }
@@ -207,8 +207,36 @@ function cleanDeleteDoctorName(value) {
  * Resolve delete by doctor name into dialogue or a finished “none found” prompt.
  * @returns {Promise<{ dialogue?, prompt, done }>}
  */
-async function beginDeleteByDoctor(userId, doctorName) {
+async function beginDeleteByDoctor(userId, doctorName, { date = null } = {}) {
   const normalized = cleanDeleteDoctorName(doctorName);
+  if (date) {
+    // "cancel my appointment tomorrow": the appointments on that day (and with that name, if said).
+    const { getUpcomingAppointments } = require('../modules/appointment/appointment.service');
+    const all = await getUpcomingAppointments(userId);
+    const onDay = all.filter(
+      (a) =>
+        String(a.date || a.dateTime || '').slice(0, 10) === date &&
+        (!normalized || String(a.doctorName || '').toLowerCase().includes(normalized.toLowerCase())),
+    );
+    if (onDay.length === 0) {
+      const d = new Date(`${date}T12:00:00`);
+      const spoken = d.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
+      return {
+        dialogue: { domain: null, step: null, slots: {} },
+        done: true,
+        prompt: {
+          speak: `You don't have any appointments${normalized ? ` with ${normalized}` : ''} on ${spoken}. What else can I help you with?`,
+          reprompt: prompts.OPEN_REPROMPT,
+        },
+      };
+    }
+    if (onDay.length === 1) {
+      const dialogue = startDeleteConfirm(onDay[0]);
+      return { dialogue, done: false, prompt: promptDeleteConfirm(dialogue.slots.selected) };
+    }
+    const dialogue = startDeleteChoice(onDay);
+    return { dialogue, done: false, prompt: promptDeleteChoice(dialogue) };
+  }
   if (!normalized) {
     const dialogue = startDeleteDoctorElicit();
     return {

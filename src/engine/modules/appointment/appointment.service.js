@@ -10,6 +10,7 @@ const {
   toLogicalAppointmentId,
 } = require('../../store');
 const { parseDate, smartParseDateTime } = require('../../smart-logic/smartDateParser');
+const { spokenSubject } = require('../../subject');
 const {
   formatDateForSpeech,
   formatTimeForSpeech,
@@ -505,14 +506,14 @@ function formatAppointmentForSpeech(appointment, opts = {}) {
   const timeSpeech = formatTimeForSpeech(appointment);
   const verbosity = String(opts.verbosity || 'detailed').toLowerCase();
 
-  let speech = `${doctorName} on ${dateSpeech} at ${timeSpeech}`;
+  let speech = `${spokenSubject(doctorName)} on ${dateSpeech} at ${timeSpeech}`;
 
   if (verbosity === 'brief') {
     return speech;
   }
 
   if (location && location !== 'Not specified') {
-    speech += ` in ${location}`;
+    speech += ` at ${location}`;
   }
 
   const dur = durationMinutes || 60;

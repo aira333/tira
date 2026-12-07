@@ -5,7 +5,8 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Notifications from 'expo-notifications';
 import { Linking, Platform } from 'react-native';
 
-const REMINDER_CHANNEL = 'appointment-reminders';
+// v2: channel settings can't change after creation; v2 is louder (max importance, vibration).
+const REMINDER_CHANNEL = 'appointment-reminders-v2';
 
 Notifications.setNotificationHandler({
   handleNotification: async () => ({
@@ -26,8 +27,12 @@ async function ensureNotificationPermission() {
   if (Platform.OS === 'android') {
     await Notifications.setNotificationChannelAsync(REMINDER_CHANNEL, {
       name: 'Appointment reminders',
-      importance: Notifications.AndroidImportance.HIGH,
-      vibrationPattern: [0, 250, 250, 250],
+      importance: Notifications.AndroidImportance.MAX,
+      vibrationPattern: [0, 400, 250, 400, 250, 400],
+      enableVibrate: true,
+      sound: 'default',
+      lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
+      bypassDnd: false,
     });
   }
   const current = await Notifications.getPermissionsAsync();
@@ -42,7 +47,13 @@ async function scheduleReminder({ fireAtIso, title, body }) {
   const allowed = await ensureNotificationPermission();
   if (!allowed) return { ok: false, reason: 'unauthorized' };
   const id = await Notifications.scheduleNotificationAsync({
-    content: { title, body, sound: true },
+    content: {
+      title,
+      body,
+      sound: true,
+      priority: Notifications.AndroidNotificationPriority.MAX,
+      data: { kind: 'appointment-reminder', spoken: `Reminder: ${title}. ${body}` },
+    },
     trigger: {
       type: Notifications.SchedulableTriggerInputTypes.DATE,
       date: new Date(fireAtIso),
