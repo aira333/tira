@@ -39,6 +39,28 @@ const STEPS = {
   CONFLICT: 'awaiting_conflict',
 };
 
+const { pastProblem, hasExplicitDate } = require('./pastCheck');
+
+/**
+ * Appointments can't be in the past. If the date/time has passed, clear it and
+ * ask again with a short explanation (shown before the next date/time question).
+ * @returns {boolean} true when the dialogue was sent back to ask again
+ */
+function sendBackIfPast(dialogue) {
+  const problem = pastProblem(dialogue.slots.date, dialogue.slots.time);
+  if (!problem) return false;
+  dialogue.slots.pastNotice = problem.notice;
+  if (problem.which === 'date') {
+    // Only the day was wrong: keep a time that was said with it ("yesterday at 10 am").
+    delete dialogue.slots.date;
+  } else {
+    delete dialogue.slots.time;
+  }
+  dialogue.step = !dialogue.slots.doctorName ? STEPS.DOCTOR : problem.which === 'date' ? STEPS.DATE : STEPS.TIME;
+  dialogue.promptId = dialogue.step;
+  return true;
+}
+
 function proposedDurationMinutes(slots) {
   if (slots.durationDone || slots.duration) {
     return parseDurationFromSpeech(slots.duration || null).minutes;
@@ -96,6 +118,7 @@ function startAddAppointment(slots = {}) {
  */
 async function prepareAppointmentDialogue(userId, slots = {}) {
   const dialogue = startAddAppointment(slots);
+  if (sendBackIfPast(dialogue)) return dialogue;
 
   if (
     dialogue.slots.doctorName &&
@@ -134,9 +157,16 @@ function promptForStep(dialogue) {
     case STEPS.DOCTOR:
       return prompts.askDoctor();
     case STEPS.DATE:
-      return prompts.askDate(slots.doctorName || 'your doctor');
-    case STEPS.TIME:
-      return prompts.askTime(slots.doctorName || 'your doctor');
+    case STEPS.TIME: {
+      const base =
+        step === STEPS.DATE
+          ? prompts.askDate(slots.doctorName || 'your appointment')
+          : prompts.askTime(slots.doctorName || 'your appointment');
+      if (!slots.pastNotice) return base;
+      const notice = slots.pastNotice;
+      delete slots.pastNotice;
+      return { speak: `${notice} ${base.speak}`, reprompt: base.reprompt };
+    }
     case STEPS.LOCATION:
       return prompts.askLocation(slots.doctorName, slots.date, slots.time);
     case STEPS.DURATION:
@@ -182,6 +212,8 @@ async function applyAppointmentAnswer(handlerInput, utterance) {
   const attributesManager = handlerInput.attributesManager;
   let session = attributesManager.getSessionAttributes();
   let dialogue = getDialogue(session);
+  // A "has already passed" notice belongs to one question only.
+  if (dialogue?.slots) delete dialogue.slots.pastNotice;
   const text = normalizeUtterance(utterance);
   const userId =
     handlerInput.requestEnvelope.context?.System?.user?.userId ||
@@ -200,8 +232,9 @@ async function applyAppointmentAnswer(handlerInput, utterance) {
     const parsedDate = parseDateAnswer(text);
     if (parsedDate?.date) {
       dialogue.slots.date = parsedDate.date;
+      if (parsedDate.time) dialogue.slots.time = parsedDate.time;
+      if (sendBackIfPast(dialogue)) return { dialogue, prompt: promptForStep(dialogue) };
       if (parsedDate.time) {
-        dialogue.slots.time = parsedDate.time;
         try {
           const conflicts = await findConflictsForSlots(userId, dialogue.slots);
           if (conflicts.length > 0) {
@@ -225,11 +258,32 @@ async function applyAppointmentAnswer(handlerInput, utterance) {
   if (dialogue.step === STEPS.DATE) {
     const parsed = parseDateAnswer(text);
     if (!parsed?.date) {
+      // Only a time ("10 am"): keep it and ask for the day again.
+      const timeOnly = parseTimeAnswer(text);
+      if (timeOnly?.time) {
+        dialogue.slots.time = timeOnly.time;
+        const base = prompts.askDate(dialogue.slots.doctorName || 'your appointment');
+        return {
+          dialogue,
+          prompt: { speak: `Got the time. ${base.speak}`, reprompt: base.reprompt },
+        };
+      }
       return { dialogue, prompt: prompts.retryDate() };
     }
     dialogue.slots.date = parsed.date;
-    if (parsed.time) {
-      dialogue.slots.time = parsed.time;
+    if (parsed.time) dialogue.slots.time = parsed.time;
+    if (sendBackIfPast(dialogue)) return { dialogue, prompt: promptForStep(dialogue) };
+    if (dialogue.slots.time) {
+      // Date and time together: check overlaps now, like the time step does.
+      try {
+        const conflicts = await findConflictsForSlots(userId, dialogue.slots);
+        if (conflicts.length > 0) {
+          applyConflictSlots(dialogue, conflicts[0]);
+          return { dialogue, prompt: promptForStep(dialogue) };
+        }
+      } catch (e) {
+        console.warn('Dialogue conflict check skipped:', e.message);
+      }
       dialogue.step = STEPS.LOCATION;
     } else {
       dialogue.step = STEPS.TIME;
@@ -244,6 +298,12 @@ async function applyAppointmentAnswer(handlerInput, utterance) {
       return { dialogue, prompt: prompts.retryTime() };
     }
     dialogue.slots.time = parsed.time;
+    // "yesterday at 3", "Friday at 2": a day said with the time replaces the date.
+    if (hasExplicitDate(text)) {
+      const withDate = parseDateAnswer(text);
+      if (withDate?.date) dialogue.slots.date = withDate.date;
+    }
+    if (sendBackIfPast(dialogue)) return { dialogue, prompt: promptForStep(dialogue) };
 
     // Conflict check before optional fields (duration window)
     try {
@@ -328,7 +388,7 @@ async function applyAppointmentAnswer(handlerInput, utterance) {
       dialogue.slots.locationDone = true;
       dialogue.slots.duration = 'default';
       dialogue.slots.durationDone = true;
-      dialogue.slots.reminderLeadMinutes = null;
+      if (!dialogue.slots.reminderDone) dialogue.slots.reminderLeadMinutes = null;
       dialogue.slots.reminderDone = true;
       return finishAppointment(handlerInput, dialogue);
     }
@@ -352,7 +412,7 @@ async function applyAppointmentAnswer(handlerInput, utterance) {
     if (parseSkipOptionalAdd(text)) {
       dialogue.slots.duration = 'default';
       dialogue.slots.durationDone = true;
-      dialogue.slots.reminderLeadMinutes = null;
+      if (!dialogue.slots.reminderDone) dialogue.slots.reminderLeadMinutes = null;
       dialogue.slots.reminderDone = true;
       return finishAppointment(handlerInput, dialogue);
     }
@@ -391,7 +451,7 @@ async function applyAppointmentAnswer(handlerInput, utterance) {
 
   if (dialogue.step === STEPS.REMINDER) {
     if (parseSkipOptionalAdd(text)) {
-      dialogue.slots.reminderLeadMinutes = null;
+      if (!dialogue.slots.reminderDone) dialogue.slots.reminderLeadMinutes = null;
       dialogue.slots.reminderDone = true;
       return finishAppointment(handlerInput, dialogue);
     }

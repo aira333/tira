@@ -3,6 +3,7 @@
 
 const {
   findByDoctor,
+  getUpcomingAppointments,
   updateAppointment,
   checkForConflicts,
   formatAppointmentForSpeech,
@@ -20,6 +21,18 @@ const { matchDeleteCandidate, cleanDeleteDoctorName } = require('./navFlow');
 const { attachReminderAfterSave, cancelReminderForAppointment } = require('../libs/remindersClient');
 const { formatDateForSpeech, formatTimeForSpeech } = require('../libs/speechFormat');
 const safeLog = require('../log');
+const { pastProblem, hasExplicitDate } = require('./pastCheck');
+const { cleanSubjectAnswer } = require('../subject');
+
+/** "reschedule my hairdresser appointment" / "move the MRI" → "hairdresser" / "MRI" */
+function subjectFromRescheduleRequest(raw) {
+  const m = String(raw || '').match(
+    /\b(?:reschedule|move|change|push|shift)\s+(?:(?:my|the|our)\s+)?([A-Za-z][A-Za-z' -]{0,30}?)\s+(?:appointment|appt|visit)\b/i,
+  );
+  if (!m) return null;
+  const s = cleanSubjectAnswer(m[1]);
+  return s && !/^(an?|my|the|next|upcoming|doctor'?s?|dr)$/i.test(s) ? s : null;
+}
 
 const STEPS = {
   DOCTOR: 'awaiting_reschedule_doctor',
@@ -50,7 +63,7 @@ function promptForRescheduleStep(dialogue) {
     case STEPS.DOCTOR:
       return {
         speak:
-          "Which doctor's appointment would you like to reschedule? For example, Doctor Smith.",
+          "Which appointment would you like to move? For example, Doctor Smith, the MRI, or the hairdresser.",
         reprompt: "Please say the doctor's name.",
       };
     case STEPS.CHOICE: {
@@ -67,20 +80,24 @@ function promptForRescheduleStep(dialogue) {
         )
         .join('. ');
       return {
-        speak: `I found more than one match. ${list}. Which one should I reschedule? Say a number, or the date and time.`,
+        speak: `${slots.doctorName ? 'I found more than one match.' : 'Which appointment would you like to move?'} ${list}. ${slots.doctorName ? 'Which one should I move?' : ''} Say a number, or the date and time.`.replace(/\s+/g, ' '),
         reprompt: 'Say number 1, or the date and time of the appointment.',
       };
     }
     case STEPS.DATE:
+    case STEPS.TIME: {
+      const who = slots.selected?.doctorName || 'your appointment';
+      const ask =
+        step === STEPS.DATE
+          ? `What is the new date for your appointment with ${who}?`
+          : `What is the new time for your appointment with ${who}?`;
+      const notice = slots.pastNotice ? `${slots.pastNotice} ` : '';
+      delete slots.pastNotice;
       return {
-        speak: `What is the new date for your appointment with ${slots.selected?.doctorName || 'your doctor'}?`,
-        reprompt: 'Please say the new date.',
+        speak: `${notice}${ask}`,
+        reprompt: step === STEPS.DATE ? 'Please say the new date.' : 'Please say the new time.',
       };
-    case STEPS.TIME:
-      return {
-        speak: `What is the new time for your appointment with ${slots.selected?.doctorName || 'your doctor'}?`,
-        reprompt: 'Please say the new time.',
-      };
+    }
     case STEPS.CONFIRM: {
       const selected = slots.selected || {};
       const newDateSpeech = formatDateForSpeech({
@@ -117,6 +134,20 @@ function promptForRescheduleStep(dialogue) {
 }
 
 function advanceAfterSelection(dialogue) {
+  const sel = dialogue.slots.selected;
+  if (!dialogue.slots.newDate && dialogue.slots.newTime && sel?.date) {
+    dialogue.slots.newDate = sel.date; // "move it to 3 pm" = same day
+  }
+  const past = pastProblem(dialogue.slots.newDate, dialogue.slots.newTime);
+  if (past) {
+    dialogue.slots.pastNotice = past.notice;
+    if (past.which === 'date') {
+      delete dialogue.slots.newDate;
+      delete dialogue.slots.newTime;
+    } else {
+      delete dialogue.slots.newTime;
+    }
+  }
   if (!dialogue.slots.newDate) {
     dialogue.step = STEPS.DATE;
   } else if (!dialogue.slots.newTime) {
@@ -131,19 +162,44 @@ function advanceAfterSelection(dialogue) {
 /**
  * Begin reschedule from idle classify / intent slots.
  */
-async function prepareReschedule(userId, { doctorName = null, date = null, time = null } = {}) {
+async function prepareReschedule(userId, { doctorName = null, date = null, time = null, raw = '' } = {}) {
+  const name = doctorName || subjectFromRescheduleRequest(raw);
   const slots = {
-    doctorName: doctorName ? cleanDeleteDoctorName(doctorName) : null,
-    newDate: date || null,
+    doctorName: name ? cleanDeleteDoctorName(name) : null,
+    // A date only counts if the person said one; otherwise "to 11 pm" keeps the old day.
+    newDate: date && (!raw || hasExplicitDate(raw)) ? date : null,
     newTime: time || null,
   };
 
   if (!slots.doctorName) {
+    const upcoming = await getUpcomingAppointments(userId).catch(() => []);
+    if (upcoming.length === 0) {
+      return {
+        domain: null,
+        step: null,
+        slots: {},
+        _terminal: {
+          speak: "You don't have any upcoming appointments to move. What else can I help you with?",
+          reprompt: prompts.OPEN_REPROMPT,
+        },
+      };
+    }
+    if (upcoming.length === 1) {
+      return advanceAfterSelection({
+        domain: 'reschedule',
+        step: STEPS.CONFIRM,
+        slots: { ...slots, selected: candidateFromAppointment(upcoming[0], 1) },
+        promptId: STEPS.CONFIRM,
+      });
+    }
     return {
       domain: 'reschedule',
-      step: STEPS.DOCTOR,
-      slots,
-      promptId: STEPS.DOCTOR,
+      step: STEPS.CHOICE,
+      slots: {
+        ...slots,
+        candidates: upcoming.slice(0, 6).map((apt, i) => candidateFromAppointment(apt, i + 1)),
+      },
+      promptId: STEPS.CHOICE,
     };
   }
 
@@ -330,7 +386,7 @@ async function applyRescheduleAnswer(handlerInput, utterance) {
   const text = normalizeUtterance(utterance);
 
   if (dialogue.step === STEPS.DOCTOR) {
-    const name = cleanDeleteDoctorName(text);
+    const name = cleanDeleteDoctorName(cleanSubjectAnswer(text));
     if (!name) {
       return { dialogue, done: false, prompt: promptForRescheduleStep(dialogue) };
     }
@@ -404,7 +460,9 @@ async function applyRescheduleAnswer(handlerInput, utterance) {
   }
 
   if (dialogue.step === STEPS.TIME) {
-    const parsed = parseTimeAnswer(text);
+    const full = hasExplicitDate(text) ? parseDateAnswer(text) : null;
+    const parsed = full?.time ? { time: full.time } : parseTimeAnswer(text);
+    if (full?.date) dialogue.slots.newDate = full.date;
     if (!parsed?.time) {
       return {
         dialogue,
@@ -416,12 +474,11 @@ async function applyRescheduleAnswer(handlerInput, utterance) {
       };
     }
     dialogue.slots.newTime = parsed.time;
-    dialogue.step = STEPS.CONFIRM;
-    dialogue.promptId = STEPS.CONFIRM;
+    const next = advanceAfterSelection(dialogue);
     return {
-      dialogue,
+      dialogue: next,
       done: false,
-      prompt: promptForRescheduleStep(dialogue),
+      prompt: promptForRescheduleStep(next),
     };
   }
 

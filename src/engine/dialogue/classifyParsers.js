@@ -32,6 +32,8 @@ function looksLikeScheduleUtterance(u) {
 /** Past list queries — not scheduling (e.g. "add … yesterday"). */
 function isPastAppointmentsQuery(u) {
   if (looksLikeScheduleUtterance(u)) return false;
+  // "move my appointment to yesterday" is a (past) reschedule, not a history question.
+  if (/\b(move|reschedule|change|push|shift|delete|cancel|remove|add|book)\b/.test(u)) return false;
   if (!/\bappointments?\b/.test(u) && !/\bappoinments?\b/.test(u)) return false;
   return (
     /\b(last\s+(week|month|year)|yesterday|did\s+i\s+have|in\s+the\s+past|past\s+appointments?|previous\s+appointments?)\b/.test(
@@ -123,9 +125,25 @@ function parseRideUtterance(text, u) {
     if (!destination || /^(a\s+)?ride\b/i.test(destination)) {
       return { action: 'request_ride_appointment', slots: {} };
     }
+    const slots = splitRideDestination(destination);
+    // Any spoken date ("November 10", "yesterday", "the 5th"), wherever it was said.
+    {
+      const { parseFreeForm } = require('../smart-logic/smartDateParser');
+      const pf = parseFreeForm(text);
+      if (pf.date && (!slots.pickupDate || /\b(yesterday|ago|last)\b/i.test(text))) slots.pickupDate = pf.date;
+    }
+    // "book a ride for tomorrow at 10 am to the clinic": the when came before "to".
+    if (!slots.pickupDate) {
+      const dw = text.match(/\b(today|tonight|tomorrow|day after tomorrow|(?:this\s+|next\s+)?(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday))\b/i);
+      if (dw) slots.pickupDate = dw[1].toLowerCase().replace(/^tonight$/, 'today');
+    }
+    if (!slots.pickupTime) {
+      const tw = text.match(/\bat\s+(\d{1,2}(?::\d{2})?\s*(?:a\.?m\.?|p\.?m\.?)?)(?=\s|$|[.,!?])/i);
+      if (tw) slots.pickupTime = tw[1].trim();
+    }
     return {
       action: 'request_ride_location',
-      slots: splitRideDestination(destination),
+      slots,
     };
   }
 
@@ -200,6 +218,8 @@ function parseRemoveOrClearUtterance(text, u) {
   }
 
   if (!/\b(remove|delete|take off|take out)\b/.test(u)) return null;
+  // "add take out the trash to my to do list": an item that starts with "take out", not a removal.
+  if (/^(?:please\s+)?(?:add|put|write down)\b/.test(u)) return null;
   if (
     !/\blist\b/.test(u) &&
     !STORE_HINT.test(u) &&
@@ -473,6 +493,8 @@ function parseTodoAddUtterance(text, u) {
   if (items) {
     items = items.replace(/^(?:of|with)\s+/i, '').trim();
   }
+  // "add to my to do list": the leftover "to my" is not an item.
+  if (items && /^(?:to|on|in|into|onto)(?:\s+(?:my|the|a))?$/i.test(items)) items = null;
   if (!items) items = null;
 
   // Guard: never persist a bogus list name from "to do"
@@ -491,7 +513,7 @@ function parseShoppingAddUtterance(text, u) {
   // "add milk to my Target shopping list" (store + items in one breath)
   const addToStoreShopList = text.match(
     new RegExp(
-      `\\b(?:add|put)\\s+(.+?)\\s+to\\s+(?:my\\s+|the\\s+)?(.+?)\\s+${shoppingListWord}\\s+list\\b`,
+      `\\b(?:add|put)\\s+(.+?)\\s+(?:to|on|onto)\\s+(?:my\\s+|the\\s+)?(.+?)\\s+${shoppingListWord}\\s+list\\b`,
       'i',
     ),
   );
@@ -509,7 +531,7 @@ function parseShoppingAddUtterance(text, u) {
   // "add milk to my shopping/shoppng list" (store unknown → elicit store)
   const addToShopList = text.match(
     new RegExp(
-      `\\b(?:add|put)\\s+(.+?)\\s+to\\s+(?:my\\s+|the\\s+)?${shoppingListWord}\\s+list\\b`,
+      `\\b(?:add|put)\\s+(.+?)\\s+(?:to|on|onto)\\s+(?:my\\s+|the\\s+)?${shoppingListWord}\\s+list\\b`,
       'i',
     ),
   );
@@ -517,7 +539,8 @@ function parseShoppingAddUtterance(text, u) {
     return {
       action: 'add_shopping',
       slots: {
-        storeName: null,
+        // "my grocery list" is its own general list; "my shopping list" asks which store.
+        storeName: /\bgrocery\b/i.test(text) ? 'grocery' : null,
         items: addToShopList[1].trim(),
         raw: text,
       },
@@ -583,7 +606,7 @@ function parseShoppingAddUtterance(text, u) {
   if (!/\b(add|put|create)\b/.test(u)) return null;
 
   const storeList = text.match(
-    /\b(?:add|put)\s+(.+?)\s+to\s+(?:my\s+|the\s+)?(.+?)\s+list\b/i,
+    /\b(?:add|put)\s+(.+?)\s+(?:to|on|onto)\s+(?:my\s+|the\s+)?(.+?)\s+list\b/i,
   );
   if (storeList) {
     const storeName = storeList[2].trim();

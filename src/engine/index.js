@@ -10,7 +10,11 @@ const brand = require('./brand');
 const store = require('./store');
 const { configurePlatform } = require('./platform');
 const { handleExtras, buildBriefing } = require('./extras');
+const { subjectKind, subjectPhrase } = require('./subject');
 const { DialogueTurnHandler } = require('./dialogue');
+const { clearDialogue } = require('./dialogue/state');
+const { handleListCommand, runPending } = require('./listCommands');
+const { handleEditCommand } = require('./editCommands');
 const {
   LaunchRequestHandler,
   CancelAndStopIntentHandler,
@@ -35,9 +39,12 @@ const WAKE_RE = new RegExp(
  */
 function stripWakeWord(utterance) {
   const raw = String(utterance || '').trim();
-  const m = raw.match(WAKE_RE);
+  let m = raw.match(WAKE_RE);
   if (!m) return { woke: false, text: raw };
-  return { woke: true, text: raw.slice(m[0].length).trim() };
+  let text = raw.slice(m[0].length).trim();
+  // "Tira, Tira, add eggs": people repeat the wake word when they think it didn't hear.
+  for (let i = 0; i < 2 && (m = text.match(WAKE_RE)); i += 1) text = text.slice(m[0].length).trim();
+  return { woke: true, text };
 }
 
 const STOP_RE = /^(stop|cancel|never ?mind|goodbye|good bye|bye|exit|quit|that'?s all|that is all|i'?m done)[.!]*$/i;
@@ -89,6 +96,10 @@ function toPlainSpeech(ssmlOrText) {
     .replace(/\s+/g, ' ')
     .trim();
   return humanizeDatesAndTimes(plain)
+    .replace(
+      /\bappointment with ([A-Za-z][A-Za-z' -]*?)(?=\s+(?:on|at|from|to|for|in|is|was)\b|[.,?!]|$)/gi,
+      (m, name) => (subjectKind(name) === 'doctor' ? m : `appointment ${subjectPhrase(name)}`),
+    )
     .replace(/\bAlexa\b/g, 'Tira')
     .replace(/\.{2,}(?=\s|$)/g, '.');
 }
@@ -169,6 +180,8 @@ function createTira(opts = {}) {
    * @param {string} utterance
    */
   let lastReply = null;
+  /** Yes/no question asked by the list-commands layer. */
+  let pendingConfirm = null;
 
   function remember(reply) {
     if (reply?.speech) lastReply = reply;
@@ -188,6 +201,45 @@ function createTira(opts = {}) {
         endSession: false,
         needsNotificationPermission: false,
       };
+    }
+
+    // A yes/no question Tira asked outside the engine (e.g. "Remove all items?").
+    if (pendingConfirm) {
+      const pending = pendingConfirm;
+      pendingConfirm = null;
+      if (YES_RE.test(text)) return runPending(pending, userId);
+      if (NO_RE.test(text) || STOP_RE.test(text)) {
+        return {
+          speech: 'Okay, I left it as it is. What else can I help you with?',
+          reprompt: 'What would you like to do?',
+          endSession: false,
+          needsNotificationPermission: false,
+        };
+      }
+      // Anything else: drop the question and handle the new request.
+    }
+
+    const editCmd = await handleEditCommand(text, { userId, dialogue: sessionRef.attributes?.dialogue || null });
+    if (editCmd) {
+      if (editCmd.clearDialogue) sessionRef.attributes = clearDialogue(sessionRef.attributes || {});
+      if (editCmd.rewrite) return turnInner(editCmd.rewrite);
+      if (editCmd.reply) return editCmd.reply;
+    }
+
+    const listCmd = await handleListCommand(text, { userId, dialogue: sessionRef.attributes?.dialogue || null });
+    if (listCmd?.rewrite) {
+      // Same request in words the engine already understands ("remind me to X" → add X to the to-do list).
+      if (listCmd.clearDialogue) sessionRef.attributes = clearDialogue(sessionRef.attributes || {});
+      return turnInner(listCmd.rewrite);
+    }
+    if (listCmd) {
+      if (listCmd.clearDialogue) sessionRef.attributes = clearDialogue(sessionRef.attributes || {});
+      if (listCmd.dialoguePatch && sessionRef.attributes?.dialogue) {
+        sessionRef.attributes.dialogue.slots = { ...sessionRef.attributes.dialogue.slots, ...listCmd.dialoguePatch };
+      }
+      if (listCmd.pending) pendingConfirm = listCmd.pending;
+      if (listCmd.reply) return listCmd.reply;
+      // No reply: the dialogue was closed so the engine handles this as a fresh request.
     }
 
     const extra = await handleExtras(text, {
@@ -222,6 +274,7 @@ function createTira(opts = {}) {
   /** Forget in-progress dialogue (e.g. user closed the conversation). */
   function reset() {
     sessionRef.attributes = {};
+    pendingConfirm = null;
   }
 
   function isMidDialogue() {

@@ -77,7 +77,7 @@ async function finishTodoAdd(userId, dialogue) {
       dialogue: {
         domain: 'todo',
         step: TODO_STEPS.MORE,
-        slots: { listName, items: null, mode: 'add' },
+        slots: { listName, items: null, mode: 'add', lastAdded: itemNames },
         promptId: TODO_STEPS.MORE,
       },
       done: false,
@@ -122,7 +122,7 @@ async function finishTodoMark(userId, dialogue) {
       dialogue: {
         domain: 'todo',
         step: TODO_STEPS.MORE,
-        slots: { listName, items: null, mode: 'add' },
+        slots: { listName, items: null, mode: 'add', lastAdded: [] },
         promptId: TODO_STEPS.MORE,
       },
       done: false,
@@ -167,7 +167,7 @@ async function finishTodoRemove(userId, dialogue) {
       dialogue: {
         domain: 'todo',
         step: TODO_STEPS.MORE,
-        slots: { listName, items: null, mode: 'add' },
+        slots: { listName, items: null, mode: 'add', lastAdded: [] },
         promptId: TODO_STEPS.MORE,
       },
       done: false,
@@ -246,7 +246,9 @@ async function presentTodoPage(userId, listName, page = 0) {
       dialogue: { domain: null, step: null, slots: {} },
       done: true,
       prompt: {
-        speak: `I don't have a ${label} to do list yet. You can say: add call the pharmacy to my ${label} to do list. What else can I help you with?`,
+        speak: /^to ?do$/i.test(label)
+          ? `Your to do list is empty. You can say: add call the pharmacy to my to do list. What else can I help you with?`
+          : `I don't have a ${label} to do list yet. You can say: add call the pharmacy to my ${label} to do list. What else can I help you with?`,
         reprompt: prompts.OPEN_REPROMPT,
       },
     };

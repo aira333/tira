@@ -210,7 +210,10 @@ function buildSpokenText(handlerInput) {
       ff &&
       !/\b(add|put)\b/i.test(ff) &&
       /^[^,]+?\s+to\s+(?:my\s+|the\s+)?.+\s+list\b/i.test(ff) &&
-      !/\b(ride|go|get|take|drive|pick|appointment|doctor|dr)\b/i.test(ff)
+      !/\b(ride|go|get|take|drive|pick|appointment|doctor|dr)\b/i.test(ff) &&
+      // "what's on my to do list": the "to" belongs to "to do", and it's a question.
+      !/\bto[\s-]?do\b/i.test(ff) &&
+      !/^(what|which|how|is|are|do|does|did|can|could|show|read|tell|list|give|any|delete|remove|clear|mark|cross|check|take)\b/i.test(ff)
     ) {
       return `add ${ff}`;
     }

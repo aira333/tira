@@ -9,6 +9,7 @@ const {
   normalizeUtterance,
   sanitizeDoctorName,
   utteranceHasExplicitTime,
+  parseReminderLead,
 } = require('./parsers');
 const {
   isPastAppointmentsQuery,
@@ -57,6 +58,8 @@ const FEATURE_SWITCH_ACTIONS = new Set([
 
 const DATE_CUE =
   /\b(yesterday|today|tomorrow|tonight|monday|tuesday|wednesday|thursday|friday|saturday|sunday|january|february|march|april|may|june|july|august|september|october|november|december|\d)\b/;
+
+const { extractAppointmentSubject, cleanSubjectAnswer } = require('../subject');
 
 function extractDoctorFromUtterance(text) {
   const m =
@@ -112,6 +115,12 @@ function classifyIdleUtterance(text) {
   }
 
   // List verbosity preference
+  if (/^(?:please\s+)?(?:(?:speak|talk)\s+less|be\s+(?:brief|briefer|shorter|quick|quicker)|keep\s+it\s+short|shorter\s+(?:answers|lists))[.!]*$/.test(u)) {
+    return { action: 'set_list_verbosity', slots: { verbosity: 'brief' } };
+  }
+  if (/^(?:please\s+)?(?:(?:speak|talk)\s+more|give\s+me\s+more\s+details?|more\s+details?|longer\s+(?:answers|lists))[.!]*$/.test(u)) {
+    return { action: 'set_list_verbosity', slots: { verbosity: 'detailed' } };
+  }
   if (
     /\b(use|set|switch to|make)\b.*\b(brief|short|detailed|longer)\b.*\b(list|lists|mode|speech|readings?)\b/.test(
       u,
@@ -198,6 +207,19 @@ function classifyIdleUtterance(text) {
     return { action: 'list_all_appointments' };
   }
 
+  // "when is my appointment with doctor Lee", "when is my dentist appointment",
+  // "when do I see the dentist": find that one, not the whole list.
+  {
+    const withWho = text.match(/\bwhen(?:'s| is| are)\s+my\s+appointments?\s+(?:with|for|at)\s+(.+?)[?.!]*$/i);
+    const whatAppt = text.match(/\bwhen(?:'s| is| are)\s+(?:my|the)\s+(?!next\b|upcoming\b|first\b)([a-z][a-z' -]{1,40}?)\s+(?:appointment|appt|visit)s?\b/i);
+    const seeWho = text.match(/\bwhen\s+(?:do|will)\s+i\s+(?:see|visit|meet)\s+(.+?)(?:\s+next)?[?.!]*$/i);
+    const who = (withWho || whatAppt || seeWho || [])[1];
+    if (who) {
+      const name = sanitizeDoctorName(cleanSubjectAnswer(who)) || cleanSubjectAnswer(who);
+      if (name) return { action: 'find_by_doctor', slots: { doctorName: name, raw: text } };
+    }
+  }
+
   // List upcoming appointments (before find — "when is my next appointment")
   // Do not treat "…appointment… shopping list" / add phrases as a list query.
   if (
@@ -228,10 +250,13 @@ function classifyIdleUtterance(text) {
       .replace(/^(doctor|dr\.?)\s+/i, '')
       .replace(/\s+/g, ' ')
       .trim();
+    // "cancel my appointment tomorrow" / "delete my Friday appointment": by day.
+    const onDay = DATE_CUE.test(u) ? parseFreeForm(text).date : null;
     return {
       action: 'delete_appointment',
       slots: {
-        doctorName: sanitizeDoctorName(m ? m[1] : cleaned) || null,
+        doctorName: m ? sanitizeDoctorName(m[1]) : onDay ? sanitizeDoctorName(extractAppointmentSubject(text) || '') : sanitizeDoctorName(cleaned) || null,
+        date: onDay || null,
         raw: text,
       },
     };
@@ -239,9 +264,9 @@ function classifyIdleUtterance(text) {
 
   // Reschedule / change / move (before find/add)
   if (
-    (/\b(change|reschedule|move|update)\b/.test(u) &&
+    (/\b(change|reschedule|move|update|push|postpone|bump|shift|rebook)\b/.test(u) &&
       /\bappointments?\b/.test(u)) ||
-    (/\b(change|reschedule|move|update)\b/.test(u) && /\b(dr\.?|doctor)\b/.test(u))
+    (/\b(change|reschedule|move|update|push|postpone|bump|shift|rebook)\b/.test(u) && /\b(dr\.?|doctor)\b/.test(u))
   ) {
     const m = text.match(/\b(?:Dr\.?|Doctor)\s+([A-Za-z]+(?:'[A-Za-z]+)?)/i);
     let doctorName = m ? sanitizeDoctorName(m[1]) : null;
@@ -281,6 +306,7 @@ function classifyIdleUtterance(text) {
   // Bare or partial add appointment (incl. FreeForm remainders with doctor+date)
   const addVerb =
     /\b(add|schedule|book|create|make|need|set\s*up|set up)\b/.test(u) ||
+    /^i (?:have|'ve got|got) an?\b/.test(u) ||
     /\bnew\b/.test(u);
   const appointmentCue =
     /\bappointments?\b|\bappoinments?\b|\bcheckup\b|\bcheck-?up\b/.test(u);
@@ -307,8 +333,19 @@ function classifyIdleUtterance(text) {
     (addVerb && doctorCue && !appointmentCue && !/\b(list|show|find|delete|remove)\b/.test(u)) ||
     seeVisitDoctor ||
     doctorWithDate ||
-    remainderAdd
+    remainderAdd ||
+    // "set up an MRI on Friday", "book a haircut tomorrow at 5"
+    (addVerb && DATE_CUE.test(u) && !/\b(list|ride|transport)\b/.test(u) && extractAppointmentSubject(text))
   ) {
+    // "… with a reminder 1 day before" / "and remind me an hour before": take it now,
+    // and keep it out of the date parsing.
+    let reminderLead = null;
+    const remindBit = text.match(/\b(?:with\s+|and\s+)?(?:a\s+)?(?:remind(?:er)?(?:\s+me)?)\s+((?:\d+|an?|one|two|three|four|five|ten|fifteen|thirty|half an?)\s*(?:minutes?|mins?|hours?|hrs?|days?|weeks?))\s*(?:before|ahead|early|earlier|prior)?/i);
+    if (remindBit) {
+      const lead = parseReminderLead(remindBit[1]);
+      if (lead.valid) reminderLead = lead.leadMinutes;
+      text = text.replace(remindBit[0], ' ').replace(/\s+/g, ' ').trim();
+    }
     const parsed = parseFreeForm(text);
     // "doctor appointment" is a type of visit, not a doctor named Appointment
     const hasDoctorCue =
@@ -325,13 +362,21 @@ function classifyIdleUtterance(text) {
     if (!doctorName && hasDoctorCue) {
       doctorName = extractDoctorFromUtterance(text);
     }
+    // Not every appointment is with a doctor: "an MRI appointment", "with the hairdresser".
+    const subject = extractAppointmentSubject(text);
+    if (subject && (!doctorName || /^(the|a|an|my)$/i.test(doctorName))) doctorName = subject;
     if (doctorName) slots.doctorName = doctorName;
+    if (reminderLead != null) {
+      slots.reminderLeadMinutes = reminderLead;
+      slots.reminderDone = true;
+    }
     if (parsed.date) slots.date = parsed.date;
     if (parsed.time && utteranceHasExplicitTime(text)) {
       slots.time = parsed.time;
     }
     if (
       !hasDoctorCue &&
+      !subject &&
       !DATE_CUE.test(u)
     ) {
       delete slots.date;

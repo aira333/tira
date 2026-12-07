@@ -280,7 +280,10 @@ async function applyListAnswer(handlerInput, utterance) {
       if (!spoken) {
         return { dialogue, done: false, prompt: promptForListStep(dialogue) };
       }
-      dialogue.slots.storeName = spoken;
+      // "no", "any store", "doesn't matter": use one general grocery list.
+      const noStore =
+        /^(no|nope|none|nah|any|anywhere|skip|no store|no particular store|any store|not sure|i don'?t know|(it )?does ?n'?t matter|general|groceries|grocery|just (a |my )?(shopping|grocery)( list)?|(the )?(shopping|grocery) list)[.!]*$/i;
+      dialogue.slots.storeName = noStore.test(String(utterance || '').trim()) ? 'grocery' : spoken;
       if (dialogue.slots.items) {
         return finishShoppingAdd(userId, dialogue);
       }

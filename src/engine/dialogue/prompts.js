@@ -5,15 +5,15 @@ const HELP_BY_DOMAIN = {
   appointments:
     'For appointments, say the doctor, the day, and the time when you can. For example: add an appointment with doctor Smith tomorrow at 2 P.M. Or say: list my appointments. To move one, say: change my appointment with doctor Smith to Friday at 3. You can also say call me Alex. What would you like to do?',
   rides:
-    'For rides, I call your transport service and connect you—usually the state or agency service you use for doctor visits. Other services like Uber or Lyft work too if you save them. Say: my transport is, then the service name. Then: my phone number is, then your number. Then: request a ride to my next appointment. What would you like to do?',
+    'For rides, I call your transport service and connect you—usually the state or agency service you use for doctor visits. Other services like Uber or Lyft work too if you save them. Say: my transport is, then the service name. Then: my phone number is, then your number. Then: request a ride to my next appointment. To change the number later, say: update, then the service name, number to, then the new number. Or ask: what is my ride number. What would you like to do?',
   shopping:
-    "For shopping, always say the store name. For example: add milk to my Target list. Or say: what's on my Target list. What would you like to do?",
+    "For shopping, always say the store name. For example: add milk to my Target list. Or say: what's on my Target list. To fix an item, say: change milk to almond milk. To take one off, say: remove milk. When you buy something, say: I bought the milk. What would you like to do?",
   todos:
-    "For to-dos, say the task clearly. For example: add call the pharmacy to my to do list. Or say: what's on my to do list. What would you like to do?",
+    "For to-dos, say the task clearly. For example: add call the pharmacy to my to do list. Or say: what's on my to do list. To fix a task, say: change call to call Derek. To take one off, say: remove call Derek. When it's done, say: mark call Derek as done. What would you like to do?",
 };
 
 const HELP_MENU =
-  'I can help with four things. Appointments for doctor visits. Rides with your transport service for appointments. Shopping lists by store. Or to-do lists. Which one do you want help with—appointments, rides, shopping, or to-dos?';
+  'I can help with four things. Appointments, like a doctor visit, an MRI, or a haircut. Rides with your transport service for appointments. Shopping lists by store. Or to-do lists. Which one do you want help with—appointments, rides, shopping, or to-dos?';
 
 const OPEN_REPROMPT =
   'Say appointments, rides, shopping, or to-dos. Or say what you want to do.';
@@ -33,7 +33,7 @@ const WEEKLY_DECLINE_REPROMPT =
 
 function askDoctor() {
   return {
-    speak: "What is the name of the doctor? For example, Doctor Smith.",
+    speak: "Who or what is the appointment with? For example, Doctor Smith, an MRI, or the hairdresser.",
     reprompt: "Please tell me the doctor's name.",
   };
 }

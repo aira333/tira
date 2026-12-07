@@ -7,6 +7,7 @@ import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'r
 import { store } from '../../engine';
 import { confirm } from '../../tira/confirm';
 import { devicePlatform } from '../../tira/device';
+import { subjectLabel } from '../../engine/subject';
 import { useTira } from '../../tira/TiraProvider';
 import { colors, fonts, radius, shadow, space, type } from '../../tira/theme';
 
@@ -16,9 +17,9 @@ function titleCase(s) {
   return String(s || '').replace(/\b([a-z])/g, (c) => c.toUpperCase());
 }
 
+/** "Dr. Smith", "MRI", "Hairdresser": only people get "Dr.". */
 function doctorLabel(name) {
-  const n = titleCase(name);
-  return /^(dr\.?|doctor)\b/i.test(n) ? n : `Dr. ${n}`;
+  return subjectLabel(name);
 }
 
 function realLocation(loc) {

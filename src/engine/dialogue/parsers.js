@@ -3,6 +3,7 @@
 
 const { parseFreeForm } = require('../smart-logic/smartDateParser');
 const { cleanUserName } = require('../modules/profile/profile.service');
+const { cleanSubjectAnswer, subjectKind } = require('../subject');
 
 const VISIT_TYPE_DOCTOR_TOKENS = new Set([
   'appointment',
@@ -67,7 +68,7 @@ function isCancelUtterance(text) {
 
 function utteranceHasExplicitTime(text) {
   const t = String(text || '');
-  return /\b(\d{1,2}(:\d{2})?\s*(a\.?m\.?|p\.?m\.?)|noon|midnight|\d{1,2}\s*o'?clock)\b/i.test(
+  return /\b(\d{1,2}(:\d{2})?\s*(a\.?m\.?|p\.?m\.?)|noon|midnight|\d{1,2}\s*o'?clock|at\s+\d{1,2}(:\d{2})?(?!\s*(?:st|nd|rd|th)\b)|half\s+past\s+\w+|quarter\s+(?:past|to|till|of)\s+\w+)\b/i.test(
     t,
   ) ||
     /\b(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s*(a\.?m\.?|p\.?m\.?|o'?clock)\b/i.test(
@@ -128,12 +129,20 @@ function sanitizeDoctorName(name) {
   if (!joined) return null;
   if (VISIT_TYPE_DOCTOR_TOKENS.has(joined.toLowerCase())) return null;
   if (NAME_DATE_STOP_WORDS.has(joined.toLowerCase())) return null;
+  // Speech-to-text and the classifier lower-case everything: "smith" → "Smith" for people.
+  const named =
+    subjectKind(joined) === 'doctor' && joined === joined.toLowerCase()
+      ? joined.replace(/(^|[\s'-])([a-z])/g, (m, sep, ch) => sep + ch.toUpperCase())
+      : joined;
   // NFR input bound — avoid oversized Dynamo attributes
-  return joined.length > 80 ? joined.slice(0, 80).trim() : joined;
+  return named.length > 80 ? named.slice(0, 80).trim() : named;
 }
 
 function parseDoctorAnswer(text) {
-  let name = normalizeUtterance(text)
+  // "skip the rest" / "cancel" are not names.
+  if (/^(skip|cancel|stop|never ?mind|no)\b/i.test(normalizeUtterance(text))) return null;
+  // "it is a hairdresser" → "hairdresser", "an MRI" → "MRI"
+  let name = cleanSubjectAnswer(normalizeUtterance(text))
     .replace(/^(doctor|dr\.?)(?:'s)?\s+/i, '')
     .replace(/\s+/g, ' ')
     .trim();
@@ -210,8 +219,10 @@ function parseDateAnswer(text) {
 }
 
 function parseTimeAnswer(text) {
-  const spoken = normalizeUtterance(text);
+  let spoken = normalizeUtterance(text);
   if (!spoken) return null;
+  // A bare number at the time question ("3", "10:30") is a clock time.
+  if (/^\d{1,2}(:\d{2})?$/.test(spoken.trim())) spoken = `at ${spoken.trim()}`;
   const parsed = parseFreeForm(spoken);
   if (!parsed.time) return null;
   return { time: parsed.time };

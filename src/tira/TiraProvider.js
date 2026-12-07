@@ -3,6 +3,7 @@
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Haptics from 'expo-haptics';
+import * as Notifications from 'expo-notifications';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, Platform } from 'react-native';
 
@@ -309,6 +310,35 @@ export function TiraProvider({ children }) {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [adapterKey]);
+
+  // Reminders are spoken, not just shown: a banner is easy to miss with low vision.
+  //  • app open when the reminder fires → say it now
+  //  • person taps the notification      → open Tira and say it
+  useEffect(() => {
+    if (Platform.OS === 'web') return undefined;
+    const sayReminder = (notification) => {
+      const data = notification?.request?.content?.data || {};
+      if (data.kind !== 'appointment-reminder') return;
+      const text = data.spoken || notification.request.content.body;
+      cancelListening();
+      addMessage('tira', text);
+      if (settingsRef.current.speakReplies) speak(text, { rate: settingsRef.current.speechRate });
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(() => {});
+    };
+    const received = Notifications.addNotificationReceivedListener(sayReminder);
+    const tapped = Notifications.addNotificationResponseReceivedListener((r) => sayReminder(r.notification));
+    // Opened from a reminder while the app was closed.
+    Notifications.getLastNotificationResponseAsync?.()
+      .then((r) => {
+        if (r?.notification && Date.now() - (r.notification.date || 0) < 10 * 60 * 1000) sayReminder(r.notification);
+      })
+      .catch(() => {});
+    return () => {
+      received.remove();
+      tapped.remove();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Pause the mic when the app leaves the foreground.
   useEffect(() => {

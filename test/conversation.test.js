@@ -191,6 +191,85 @@ function has(r, re) {
     has(await say('doctor Patel'), /date/i);
   });
 
+  // ── Tester feedback (Nov 2026) ─────────────────────────────────────────────
+  const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  const dayFromNow = (n) => {
+    const d = new Date();
+    d.setDate(d.getDate() + n);
+    return `${MONTHS[d.getMonth()]} ${d.getDate()}`;
+  };
+
+  await scenario('feedback 1: appointments are not only with doctors', async ({ say }) => {
+    has(await say('add an appointment'), /who or what is the appointment with/i);
+    has(await say('it is a hairdresser'), /with the hairdresser\?/i);
+    await say(dayFromNow(10));
+    await say('10 am');
+    let r = await say('skip the rest');
+    has(r, /appointment with the hairdresser/i);
+    assert.doesNotMatch(r.speech, /it is a/i);
+    r = await say(`add an MRI appointment on ${dayFromNow(12)} at 10 am`);
+    has(r, /appointment for your MRI/i);
+  });
+
+  await scenario('feedback 2: overlapping (not just identical) times are conflicts, including reschedules', async ({ say }) => {
+    await say('add an appointment with doctor Smith tomorrow at 10 am');
+    await say('skip the rest');
+    has(await say('add an appointment with doctor Lee tomorrow at 10:30 am'), /overlap/i);
+    await say('cancel');
+    await say('add an appointment with doctor Lee tomorrow at 2 pm');
+    await say('skip the rest');
+    await say('reschedule my appointment with doctor Lee');
+    await say('tomorrow at 10:30 am');
+    has(await say('yes'), /overlap/i);
+  });
+
+  await scenario('feedback 3: "tomorrow" only lists tomorrow', async ({ say }) => {
+    await say('add an appointment with doctor Smith tomorrow at 10 am');
+    await say('skip the rest');
+    await say(`add an appointment with doctor Lee on ${dayFromNow(9)} at 2 pm`);
+    await say('skip the rest');
+    const r = await say('do I have any appointments tomorrow');
+    has(r, /^Tomorrow, .* you have 1 appointment: Doctor Smith at 10 AM/);
+    assert.doesNotMatch(r.speech, /Lee/);
+    has(await say('what appointments do I have today'), /no appointments today/i);
+  });
+
+  await scenario('feedback 4: reminders are written to be spoken', async ({ say }) => {
+    await say(`add an appointment with doctor Patel on ${dayFromNow(5)} at 3 pm`);
+    await say('skip location');
+    await say('default');
+    await say('1 hour');
+    assert.strictEqual(reminders.length, 1);
+    assert.match(reminders[0].title, /^Appointment with doctor Patel$|^Appointment with Patel$/i);
+    assert.match(reminders[0].body, /in 1 hour/);
+  });
+
+  await scenario('feedback 5: shopping list understands delete commands', async ({ say }) => {
+    await say("add milk and eggs to my Trader Joe's shopping list");
+    has(await say('I delete that one'), /removed eggs/i);
+    has(await say("what's on my Trader Joe's list"), /1 item.*milk/i);
+    has(await say("delete everything from my Trader Joe's list"), /Remove the 1 item.*yes or no/i);
+    has(await say('yes'), /now empty/i);
+  });
+
+  await scenario('feedback 6: appointments cannot be added in the past', async ({ say }) => {
+    has(await say('add an appointment with doctor Smith yesterday at 10 am'), /has already passed/i);
+  });
+
+  await scenario('feedback 7: questions are not added to the to-do list', async ({ say }) => {
+    await say('add call the pharmacy to my to do list');
+    await say('no thank you');
+    const r = await say("what's on my to do list");
+    has(r, /1 item.*call the pharmacy/i);
+    assert.doesNotMatch(r.speech, /added/i);
+  });
+
+  await scenario('feedback 8: "move the appointment to 11 pm" keeps its day', async ({ say }) => {
+    await say(`add an appointment with the hairdresser on ${dayFromNow(9)} at 11 am`);
+    await say('skip the rest');
+    has(await say('move the appointment to 11 pm'), new RegExp(`to \\w+day, ${dayFromNow(9)} at 11 P\\.M\\.`));
+  });
+
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);
 })();

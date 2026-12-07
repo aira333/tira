@@ -86,7 +86,16 @@ function normalizeSpokenClockTimes(text) {
     twelve: '12',
   };
   const wordPattern = Object.keys(words).join('|');
+  const toNum = (w) => (/^\d+$/.test(w) ? Number(w) : Number(words[w.toLowerCase()]));
+  const pad = (n) => String(n).padStart(2, '0');
   return text
+    // "half past 2" → "2:30", "quarter past 9" → "9:15", "quarter to 3" → "2:45"
+    .replace(new RegExp(`\\bhalf\\s+past\\s+(\\d{1,2}|${wordPattern})\\b`, 'gi'), (m, h) => `${toNum(h)}:30`)
+    .replace(new RegExp(`\\b(?:a\\s+)?quarter\\s+past\\s+(\\d{1,2}|${wordPattern})\\b`, 'gi'), (m, h) => `${toNum(h)}:15`)
+    .replace(new RegExp(`\\b(?:a\\s+)?quarter\\s+(?:to|till|of)\\s+(\\d{1,2}|${wordPattern})\\b`, 'gi'), (m, h) => {
+      const n = toNum(h);
+      return `${n === 1 ? 12 : n - 1}:${pad(45)}`;
+    })
     .replace(
       new RegExp(`\\b(${wordPattern})\\s*(a\\.?m\\.?|p\\.?m\\.?|o'?clock)\\b`, 'gi'),
       (match, word, meridiem) => `${words[word.toLowerCase()]} ${meridiem}`,
@@ -179,23 +188,83 @@ function parseFreeForm(text) {
   }
 
   let dateStr = null;
+  let impliedDate = null;
   let timeStr = null;
   let iso = null;
 
-  const parsed = chrono.parse(normalizedText, new Date(), { forwardDate: true });
+  const now = new Date();
+  const toYMD = (d) =>
+    `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+  const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  const spell = (d) => `${MONTH_NAMES[d.getMonth()]} ${d.getDate()} ${d.getFullYear()}`;
+  let dateText = normalizedText;
+
+  // "day after tomorrow" (chrono reads it as tomorrow).
+  dateText = dateText.replace(/\b(?:the\s+)?day\s+after\s+tomorrow\b/i, () => {
+    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 2);
+    return spell(d);
+  });
+
+  // "this morning / afternoon / evening", "tonight": today (chrono may roll to tomorrow).
+  const todayPart = /\b(this\s+(?:morning|afternoon|evening)|tonight)\b/i.test(dateText);
+
+  // "the 10th" (no month): the next 10th, this month or next.
+  const bareOrdinal = dateText.match(/\b(?:on\s+)?the\s+(\d{1,2})(?:st|nd|rd|th)\b/i);
+  if (bareOrdinal && !/\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b/i.test(dateText)) {
+    const day = Number(bareOrdinal[1]);
+    if (day >= 1 && day <= 31) {
+      const month = day >= now.getDate() ? now.getMonth() : now.getMonth() + 1;
+      const target = new Date(now.getFullYear(), month, day);
+      dateText = dateText.replace(bareOrdinal[0], spell(target));
+    }
+  }
+
+  // "last Monday", "two days ago", "last week": these point to the past.
+  const pastPhrase = /\b(last\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|week|month|year)|ago|previous)\b/i.test(dateText);
+  const parsed = chrono.parse(dateText, now, { forwardDate: !pastPhrase });
 
   if (parsed && parsed.length > 0) {
     const component = parsed[0];
-    const d = component.date();
-    iso = d.toISOString();
+    let d = component.date();
+    const start = component.start;
 
-    const yyyy = d.getFullYear();
-    const mo = String(d.getMonth() + 1).padStart(2, '0');
-    const dd = String(d.getDate()).padStart(2, '0');
-    dateStr = `${yyyy}-${mo}-${dd}`;
+    // A month/day that already passed this year (no year said): chrono rolls it to
+    // next year. If it was recent, the person meant this year — keep it in the past
+    // so it's refused instead of silently booked a year out.
+    // Same idea across New Year: "December 26" said on January 3 is last week.
+    if (!start.isCertain('year') && start.isCertain('month') && d > now) {
+      const yearEarlier = new Date(d);
+      yearEarlier.setFullYear(d.getFullYear() - 1);
+      const startToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+      const daysAgo =
+        (startToday - new Date(yearEarlier.getFullYear(), yearEarlier.getMonth(), yearEarlier.getDate())) / 86400000;
+      if (daysAgo > 0 && daysAgo <= 90) d = yearEarlier;
+    }
+
+    if (todayPart && !start.isCertain('weekday') && !/\b(tomorrow|yesterday)\b/i.test(dateText)) {
+      d = new Date(d);
+      d.setFullYear(now.getFullYear(), now.getMonth(), now.getDate());
+    }
+
+    // A bare hour 1–6 with no AM/PM ("at 3") almost always means the afternoon.
+    if (start.isCertain('hour') && !start.isCertain('meridiem') && !/\b(morning|a\.?m\.?)(?![a-z])/i.test(dateText)) {
+      const h = d.getHours();
+      if (h >= 1 && h <= 6) {
+        d = new Date(d);
+        d.setHours(h + 12);
+      }
+    }
+
+    iso = d.toISOString();
+    impliedDate = toYMD(d);
+    // Only report a date when a day was actually said ("10 am" alone is not a date).
+    const dateSaid =
+      start.isCertain('day') || start.isCertain('weekday') || start.isCertain('month') || pastPhrase || todayPart;
+    if (dateSaid) dateStr = impliedDate;
 
     // Only keep time when chrono is certain (avoid noon default for date-only)
-    if (component.start.isCertain('hour')) {
+    if (start.isCertain('hour')) {
       const hh = String(d.getHours()).padStart(2, '0');
       const mm = String(d.getMinutes()).padStart(2, '0');
       timeStr = `${hh}:${mm}`;
@@ -205,6 +274,7 @@ function parseFreeForm(text) {
   return {
     doctorName,
     date: dateStr,
+    impliedDate,
     time: timeStr,
     dateTimeISO: iso,
   };

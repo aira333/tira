@@ -56,7 +56,7 @@
         "expo-notifications",
         {
           "color": "#123524",
-          "defaultChannel": "appointment-reminders"
+          "defaultChannel": "appointment-reminders-v2"
         }
       ],
       [

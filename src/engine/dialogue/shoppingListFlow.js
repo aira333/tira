@@ -77,7 +77,7 @@ async function finishShoppingAdd(userId, dialogue) {
       dialogue: {
         domain: 'shopping',
         step: SHOPPING_STEPS.MORE,
-        slots: { storeName, items: null, mode: 'add' },
+        slots: { storeName, items: null, mode: 'add', lastAdded: itemNames },
         promptId: SHOPPING_STEPS.MORE,
       },
       done: false,
@@ -122,7 +122,7 @@ async function finishShoppingMark(userId, dialogue) {
       dialogue: {
         domain: 'shopping',
         step: SHOPPING_STEPS.MORE,
-        slots: { storeName, items: null, mode: 'add' },
+        slots: { storeName, items: null, mode: 'add', lastAdded: [] },
         promptId: SHOPPING_STEPS.MORE,
       },
       done: false,
@@ -167,7 +167,7 @@ async function finishShoppingRemove(userId, dialogue) {
       dialogue: {
         domain: 'shopping',
         step: SHOPPING_STEPS.MORE,
-        slots: { storeName, items: null, mode: 'add' },
+        slots: { storeName, items: null, mode: 'add', lastAdded: [] },
         promptId: SHOPPING_STEPS.MORE,
       },
       done: false,
@@ -246,7 +246,7 @@ async function presentShoppingPage(userId, storeName, page = 0) {
       dialogue: { domain: null, step: null, slots: {} },
       done: true,
       prompt: {
-        speak: `I don't have a ${label} shopping list yet. You can say: add milk to my ${label} list. What else can I help you with?`,
+        speak: `I don't have a ${label === 'grocery' ? 'grocery' : `${label} shopping`} list yet. You can say: add milk to my ${label} list. What else can I help you with?`,
         reprompt: prompts.OPEN_REPROMPT,
       },
     };

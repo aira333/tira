@@ -288,7 +288,7 @@ async function dispatchClassified(handlerInput, classified, session) {
     if (!doctorName) {
       return respond(
         handlerInput,
-        'Which doctor would you like me to find?',
+        'Which appointment would you like me to find? For example, Doctor Smith or the MRI.',
         'Please say the doctor name.',
         session,
       );
@@ -319,11 +319,10 @@ async function dispatchClassified(handlerInput, classified, session) {
 
   if (action === 'delete_appointment') {
     const { beginDeleteByDoctor, cleanDeleteDoctorName } = require('./navFlow');
-    const doctorName =
-      cleanDeleteDoctorName(slots.doctorName) ||
-      cleanDeleteDoctorName(slots.raw) ||
-      '';
-    const result = await beginDeleteByDoctor(getUserId(handlerInput), doctorName);
+    const doctorName = slots.date
+      ? cleanDeleteDoctorName(slots.doctorName) || ''
+      : cleanDeleteDoctorName(slots.doctorName) || cleanDeleteDoctorName(slots.raw) || '';
+    const result = await beginDeleteByDoctor(getUserId(handlerInput), doctorName, { date: slots.date || null });
     if (result.done) {
       session = clearDialogue(session);
       return respond(
@@ -351,6 +350,7 @@ async function dispatchClassified(handlerInput, classified, session) {
       doctorName: slots.doctorName || null,
       date: slots.date || null,
       time: slots.time || null,
+      raw: slots.raw || '',
     });
     const result = await prepareAndMaybeFinishReschedule(handlerInput, dialogue);
     if (result.done) {
