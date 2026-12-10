@@ -1,5 +1,5 @@
 // src/tira/AuthProvider.js
-// Who is using Tira (Google account or guest) and where their data lives.
+// Who is using Tira (Google/Apple account or guest) and where their data lives.
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
@@ -11,6 +11,7 @@ import { cancelAllReminders } from './device';
 import {
   deleteMyAccount,
   profileFromUser,
+  signInWithApple,
   signInWithGoogle,
   signOut as supabaseSignOut,
   supabase,
@@ -104,23 +105,33 @@ export function AuthProvider({ children }) {
     return () => sub.remove();
   }, []);
 
-  const signIn = useCallback(async () => {
-    setError(null);
-    setBusy(true);
-    try {
-      const res = await signInWithGoogle();
-      if (!res.ok && !res.cancelled) setError(res.error || 'Google sign-in did not finish. Please try again.');
-      if (res.ok) {
-        await AsyncStorage.removeItem(MODE_KEY);
-        const { data } = await supabase.auth.getSession();
-        if (data?.session?.user) await switchToAccount(data.session.user);
+  const runSignIn = useCallback(
+    async (provider, label) => {
+      setError(null);
+      setBusy(true);
+      try {
+        const res = await provider();
+        if (!res.ok && !res.cancelled) setError(res.error || `${label} sign-in did not finish. Please try again.`);
+        if (res.ok) {
+          await AsyncStorage.removeItem(MODE_KEY);
+          // getUser() (not getSession) so a name saved right after Apple sign-in is included.
+          const { data } = await supabase.auth.getUser();
+          if (data?.user) {
+            await switchToAccount(data.user);
+            upsertProfile(profileFromUser(data.user)).catch(() => {});
+          }
+        }
+      } catch (e) {
+        setError(e?.message || `${label} sign-in failed. Check your connection and try again.`);
+      } finally {
+        setBusy(false);
       }
-    } catch (e) {
-      setError(e?.message || 'Google sign-in failed. Check your connection and try again.');
-    } finally {
-      setBusy(false);
-    }
-  }, [switchToAccount]);
+    },
+    [switchToAccount],
+  );
+
+  const signIn = useCallback(() => runSignIn(signInWithGoogle, 'Google'), [runSignIn]);
+  const signInApple = useCallback(() => runSignIn(signInWithApple, 'Apple'), [runSignIn]);
 
   const continueAsGuest = useCallback(async () => {
     await AsyncStorage.setItem(MODE_KEY, 'guest');
@@ -145,7 +156,7 @@ export function AuthProvider({ children }) {
     await supabaseSignOut();
   }, [leaveAccount]);
 
-  /** Deletes the Google-linked account and every row it owns. */
+  /** Deletes the signed-in account and every row it owns. */
   const deleteAccount = useCallback(async () => {
     setBusy(true);
     try {
@@ -177,13 +188,14 @@ export function AuthProvider({ children }) {
       error,
       cloudEnabled,
       signIn,
+      signInApple,
       continueAsGuest,
       signOut,
       deleteAccount,
       goToSignIn,
       clearError: () => setError(null),
     }),
-    [status, profile, adapter, syncState, busy, error, signIn, continueAsGuest, signOut, deleteAccount, goToSignIn],
+    [status, profile, adapter, syncState, busy, error, signIn, signInApple, continueAsGuest, signOut, deleteAccount, goToSignIn],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

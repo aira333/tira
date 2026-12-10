@@ -124,3 +124,15 @@ With sign-in turned on, these Play Console answers change:
 - **Data safety:** you now *collect* personal info (name, email address, user IDs) and app activity (appointments, lists) that is **stored on your servers**. It is encrypted in transit and not shared with third parties. Users can request deletion.
 - **Account deletion:** apps with accounts must offer deletion in the app (done: Settings → Delete account) **and** through a web link. A simple page explaining "open Tira → Settings → Delete account, or email us at …" works for the link.
 - **OAuth consent screen:** switch it from **Testing** to **In production** in Google Cloud, or only your listed test users can sign in.
+
+## Sign in with Apple (iPhone only)
+
+On iPhone, the sign-in screen also shows **Continue with Apple** (App Store guideline 4.8). It uses Apple's built-in sheet (`expo-apple-authentication`) and hands Apple's ID token to Supabase with `signInWithIdToken`, so no Apple key or secret is needed for the app itself. The button never appears on Android.
+
+1. Supabase dashboard → **Authentication → Sign In / Providers → Apple** → turn it on.
+2. In **Client IDs**, enter the bundle ID `com.ustechbridge.tira`. Leave the secret key empty (that is only needed for Apple sign-in on the web) and save.
+3. Build the iOS app. `app.json` has `ios.usesAppleSignIn: true`, so EAS turns on the Sign in with Apple capability for the app ID.
+
+Apple shares the person's name only the first time they sign in; Tira saves it to the account right away. Users can hide their email, so the account email may be an `@privaterelay.appleid.com` address.
+
+**Known limitation:** Apple asks apps to revoke the Apple token when an account is deleted. "Delete account" removes the Supabase user and all of its data, but does not call Apple's revoke endpoint (that needs a server-side Apple key). The user can also remove Tira under iPhone Settings → Apple ID → Sign in with Apple.
