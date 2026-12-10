@@ -46,7 +46,7 @@ replaced by phone equivalents (see §17).
 | Hear the user | Android's speech recognition service (Google), via `expo-speech-recognition` |
 | Talk back | Phone text-to-speech, via `expo-speech` |
 | Remember data | Phone storage (AsyncStorage); synced to Supabase when signed in |
-| Accounts | Google sign-in through Supabase Auth (optional; guest mode keeps everything on the phone) |
+| Accounts | Google sign-in (and Sign in with Apple on iPhone) through Supabase Auth (optional; guest mode keeps everything on the phone) |
 | Reminders | Local notifications (`expo-notifications`) |
 | Rides | Opens the phone dialer (`tel:` link) |
 

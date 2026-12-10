@@ -2,7 +2,7 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import Constants from 'expo-constants';
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
-import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import { ActivityIndicator, Image, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 
 import { brand, clearAllData, store } from '../../engine';
 import { useAuth } from '../../tira/AuthProvider';
@@ -83,12 +83,17 @@ function AccountSection() {
           label="Not signed in"
           detail={
             auth.cloudEnabled
-              ? `Sign in with Google so ${brand.displayName} remembers you on any phone.`
-              : 'Google sign-in is not set up in this build.'
+              ? `Sign in with ${Platform.OS === 'ios' ? 'Apple or Google' : 'Google'} so ${brand.displayName} remembers you on any phone.`
+              : 'Sign-in is not set up in this build.'
           }
         />
         {auth.cloudEnabled ? (
-          <Button label="Sign in with Google" icon="logo-google" variant="primary" onPress={auth.goToSignIn} />
+          <Button
+            label={Platform.OS === 'ios' ? 'Sign in' : 'Sign in with Google'}
+            icon={Platform.OS === 'ios' ? 'person-circle-outline' : 'logo-google'}
+            variant="primary"
+            onPress={auth.goToSignIn}
+          />
         ) : null}
       </Section>
     );

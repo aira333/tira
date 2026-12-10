@@ -5,7 +5,9 @@ import 'react-native-url-polyfill/auto';
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createClient } from '@supabase/supabase-js';
+import * as AppleAuthentication from 'expo-apple-authentication';
 import * as AuthSession from 'expo-auth-session';
+import * as Crypto from 'expo-crypto';
 import * as WebBrowser from 'expo-web-browser';
 import { AppState, Platform } from 'react-native';
 
@@ -68,6 +70,57 @@ export async function signInWithGoogle() {
 
   const { error: exchangeError } = await supabase.auth.exchangeCodeForSession(code);
   if (exchangeError) return { ok: false, error: exchangeError.message };
+  return { ok: true };
+}
+
+/** True on iPhones that can show the native "Sign in with Apple" sheet (always false on Android/web). */
+export async function appleSignInAvailable() {
+  if (Platform.OS !== 'ios' || !supabase) return false;
+  try {
+    return await AppleAuthentication.isAvailableAsync();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Native Sign in with Apple, then hand Apple's ID token to Supabase.
+ * Apple shares the person's name only the first time, so we save it to the account right away.
+ * @returns {Promise<{ ok: boolean, cancelled?: boolean, error?: string }>}
+ */
+export async function signInWithApple() {
+  if (!supabase) return { ok: false, error: 'Cloud sign-in is not configured.' };
+  const rawNonce = Crypto.randomUUID();
+  const hashedNonce = await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, rawNonce);
+
+  let credential;
+  try {
+    credential = await AppleAuthentication.signInAsync({
+      requestedScopes: [
+        AppleAuthentication.AppleAuthenticationScope.FULL_NAME,
+        AppleAuthentication.AppleAuthenticationScope.EMAIL,
+      ],
+      nonce: hashedNonce,
+    });
+  } catch (e) {
+    if (e?.code === 'ERR_REQUEST_CANCELED') return { ok: false, cancelled: true };
+    return { ok: false, error: e?.message || 'Apple sign-in did not finish.' };
+  }
+  if (!credential.identityToken) return { ok: false, error: 'Apple did not return a sign-in token.' };
+
+  const { error } = await supabase.auth.signInWithIdToken({
+    provider: 'apple',
+    token: credential.identityToken,
+    nonce: rawNonce,
+  });
+  if (error) return { ok: false, error: error.message };
+
+  const given = credential.fullName?.givenName || '';
+  const family = credential.fullName?.familyName || '';
+  if (given || family) {
+    const fullName = [given, family].filter(Boolean).join(' ');
+    await supabase.auth.updateUser({ data: { full_name: fullName, given_name: given } }).catch(() => {});
+  }
   return { ok: true };
 }
 

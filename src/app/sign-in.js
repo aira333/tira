@@ -1,10 +1,13 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
+import * as AppleAuthentication from 'expo-apple-authentication';
 import { LinearGradient } from 'expo-linear-gradient';
+import { useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import brand from '../engine/brand';
 import { useAuth } from '../tira/AuthProvider';
+import { appleSignInAvailable } from '../tira/supabase';
 import Wordmark from '../tira/components/Wordmark';
 import { colors, fonts, gradients, radius, shadow, space, type } from '../tira/theme';
 
@@ -15,8 +18,17 @@ const POINTS = [
 ];
 
 export default function SignInScreen() {
-  const { signIn, continueAsGuest, busy, error, cloudEnabled } = useAuth();
+  const { signIn, signInApple, continueAsGuest, busy, error, cloudEnabled } = useAuth();
   const insets = useSafeAreaInsets();
+  const [showApple, setShowApple] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    appleSignInAvailable().then((ok) => alive && setShowApple(ok));
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   return (
     <ScrollView
@@ -45,6 +57,18 @@ export default function SignInScreen() {
         <Text style={styles.sub}>
           Sign in so {brand.displayName} remembers your name, appointments and lists, even if you change phones.
         </Text>
+
+        {showApple ? (
+          <View pointerEvents={busy ? 'none' : 'auto'} style={busy && { opacity: 0.6 }}>
+            <AppleAuthentication.AppleAuthenticationButton
+              buttonType={AppleAuthentication.AppleAuthenticationButtonType.CONTINUE}
+              buttonStyle={AppleAuthentication.AppleAuthenticationButtonStyle.BLACK}
+              cornerRadius={radius.control}
+              style={styles.apple}
+              onPress={signInApple}
+            />
+          </View>
+        ) : null}
 
         <Pressable
           onPress={signIn}
@@ -79,12 +103,12 @@ export default function SignInScreen() {
         ) : null}
         {!cloudEnabled ? (
           <Text style={styles.note}>
-            Google sign-in isn't set up in this build yet. You can still use everything on this phone.
+            Sign-in isn't set up in this build yet. You can still use everything on this phone.
           </Text>
         ) : null}
 
         <Text style={styles.fine}>
-          Without an account, your data stays only on this phone. With Google, it's stored securely in your private
+          Without an account, your data stays only on this phone. When you sign in, it's stored securely in your private
           {` ${brand.displayName}`} account. You can delete it anytime in Settings.
         </Text>
       </View>
@@ -111,6 +135,7 @@ const styles = StyleSheet.create({
   actions: { gap: space(1.5) },
   heading: { color: colors.text, fontFamily: fonts.display, fontSize: type.title },
   sub: { color: colors.textMuted, fontFamily: fonts.body, fontSize: type.small, lineHeight: 25, marginBottom: space(1) },
+  apple: { height: 60, width: '100%' },
   google: {
     minHeight: 60,
     borderRadius: radius.control,
